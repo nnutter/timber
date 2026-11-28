@@ -69,6 +69,8 @@ jobs:
       # install them here to give that time a line of its own.
       - name: Install the tools
         run: mise install
+      - name: Install Pi extension dependencies
+        run: npm ci --ignore-scripts
       - name: Download Go modules
         run: go mod download
       # Some test packages build non-race binaries even though CI tests with -race.

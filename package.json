@@ -7,6 +7,9 @@
     "pi-package"
   ],
   "type": "module",
+  "scripts": {
+    "test": "node --test \"pi/extensions/timber-review/tests/*.test.ts\""
+  },
   "devDependencies": {
     "@types/node": "^26.6.11"
   },

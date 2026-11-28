@@ -334,7 +334,7 @@ mise run validate
 `mise run validate` runs checks and tests without applying fixes.
 `mise run all` runs fixes, tests, and checks.
 `mise run fix` applies every configured fixer, including `go fix` and `go mod tidy`.
-`mise run test` runs the Go and plugin shell tests with coverage.
+`mise run test` runs the Go suite with coverage, including the plugin shell tests, and the Pi extension's Node tests.
 Zsh completion tests also need `zsh`, `python3`, and PTY support; `mise run ci-test` requires these dependencies rather than silently skipping those tests.
 `mise run check` runs the configured checks, including gitleaks, and validates skills.
 `mise run coverage` runs the tests and prints coverage.

@@ -37,6 +37,7 @@ run = '''
 set -euo pipefail
 python3 -c 'import os, pty; master, slave = pty.openpty(); os.close(master); os.close(slave)'
 go test -race -shuffle=on -cover -timeout 20m ./...
+npm test
 '''
 
 [tasks.demo]
@@ -77,8 +78,8 @@ description = "Install Pi extension types and hk Git hooks"
 run = ["npm ci --ignore-scripts", { task = "install" }]
 
 [tasks.test]
-description = "Run tests with coverage"
-run = "go test -cover ./..."
+description = "Run Go tests with coverage and Pi integration tests"
+run = ["go test -cover ./...", "npm test"]
 
 [tasks.fix]
 description = "Fix all files, or only the supplied files"
