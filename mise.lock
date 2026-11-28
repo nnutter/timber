@@ -461,12 +461,6 @@ url = "https://github.com/nnutter/mdlint/releases/download/v0.4.5/mdlint-windows
 signer = "sigstore-oidc:https://github.com/nnutter/mdlint/.github/workflows/tag.yml"
 repository_ids = { repository = "1408036718" }
 
-[[tools."pipx:agentskills-tools"]]
-version = "0.9.0"
-backend = "pipx:agentskills-tools"
-specifiers = ["latest"]
-uv = { path = ".mise/locks/pipx-agentskills-tools/0.9.0", digest = "sha256:49b45405d7acd3fe5570bf3f0a9bfcb9177a19b4bf504348f1be8a4c4abae6fc" }
-
 [[tools.pkl]]
 version = "0.33.1"
 backend = "aqua:apple/pkl"
@@ -507,6 +501,12 @@ checksum = "sha256:b1da686befc4ce4d92fe81bd2892e7457a505328313380010c4791c7f68d7
 checksum_source = "mise-versions"
 url = "https://github.com/apple/pkl/releases/download/0.33.1/pkl-windows-amd64.exe"
 url_api = "https://api.github.com/repos/apple/pkl/releases/assets/764390372"
+
+[[tools."pypi:agentskills-tools"]]
+version = "0.9.0"
+backend = "pypi:agentskills-tools"
+specifiers = ["latest"]
+uv = { path = ".mise/locks/pypi-agentskills-tools/0.9.0", digest = "sha256:72c0b65f0bbcc253b43f60740cf24cc21d0ecef63c26e6018969d4aa37649256" }
 
 [[tools.python]]
 version = "3.14.10"
