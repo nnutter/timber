@@ -11,9 +11,15 @@ go = "latest"
 "go:golang.org/x/tools/cmd/goimports" = "latest"
 "go:golang.org/x/vuln/cmd/govulncheck" = "latest"
 gofumpt = "latest"
-hk = "2.12.0"
+hk = "2.14.0"
+node = "latest"
+oxfmt = "latest"
+oxlint = "latest"
+"npm:typescript" = "latest"
 pkl = "latest"
-"pipx:agentskills-tools" = "latest"
+shellcheck = "latest"
+shfmt = "latest"
+"pypi:agentskills-tools" = "latest"
 staticcheck = "latest"
 tombi = "latest"
 yamlfmt = "latest"
@@ -31,6 +37,7 @@ run = '''
 set -euo pipefail
 python3 -c 'import os, pty; master, slave = pty.openpty(); os.close(master); os.close(slave)'
 go test -race -shuffle=on -cover -timeout 20m ./...
+npm test
 '''
 
 [tasks.demo]
@@ -59,16 +66,20 @@ go tool cover -func=coverage-process.out
 '''
 
 [tasks.upgrade]
-description = "Upgrade the tools to their newest releases"
-run = ["mise upgrade --local", "mise lock"]
+description = "Upgrade and commit mise tools and shared hk config"
+run = "scripts/upgrade-tools"
 
-[tasks.setup]
+[tasks.install]
 description = "Install hk git hooks"
 run = "hk install --mise"
 
+[tasks.setup]
+description = "Install Pi extension types and hk Git hooks"
+run = ["npm ci --ignore-scripts", { task = "install" }]
+
 [tasks.test]
-description = "Run tests with coverage"
-run = "go test -cover ./..."
+description = "Run Go tests with coverage and Pi integration tests"
+run = ["go test -cover ./...", "npm test"]
 
 [tasks.fix]
 description = "Fix all files, or only the supplied files"
@@ -84,6 +95,10 @@ fi
 [tasks.check]
 description = "Check all files without writing fixes"
 run = "hk check --all"
+
+[tasks.validate]
+description = "Run checks and tests without applying fixes"
+run = [{ task = "check" }, { task = "test" }]
 
 [tasks.on-start]
 description = "Pi mise-hooks: run fixes, tests, and checks before agent starts"
