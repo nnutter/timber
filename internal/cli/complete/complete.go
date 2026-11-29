@@ -29,15 +29,27 @@ func withError(names []string, err error) ([]string, cobra.ShellCompDirective) {
 // QualifiedWorktreeNames completes worktree names and qualified
 // worktree@repo selectors.
 func QualifiedWorktreeNames(queries Queries) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return qualifiedNames(queries, false)
+}
+
+// QualifiedTodoNames also completes repository-only selectors for shared TODOs.
+func QualifiedTodoNames(queries Queries) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return qualifiedNames(queries, true)
+}
+
+func qualifiedNames(queries Queries, allowRepoOnly bool) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 	return func(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		if len(args) > 0 {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		if name, repoPrefix, found := strings.CutLast(toComplete, "@"); found {
-			if name == "" {
-				return nil, cobra.ShellCompDirectiveNoFileComp
+			if name != "" {
+				return withError(queries.QueryRepoSuffixes(name, repoPrefix, true))
 			}
-			return withError(queries.QueryRepoSuffixes(name, repoPrefix, true))
+			if allowRepoOnly {
+				return withError(queries.QueryRepoSuffixes("", repoPrefix, false))
+			}
+			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		return withError(queries.QueryWorktreeNamesAcrossRepos(toComplete))
 	}

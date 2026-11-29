@@ -794,20 +794,29 @@ func (runtime Runtime) ResolveSwitchWorktree(input io.Reader, raw, repoName stri
 	return name, path, same, nil
 }
 
-func (x Runtime) ResolveTodoGitDir(input io.Reader, args []string) (string, error) {
+func (x Runtime) ResolveTodoGitDir(input io.Reader, args []string, requireWorktree bool) (string, error) {
 	if len(args) == 0 {
-		gitDir, err := gitOutput(x, x.CurrentDirectory, "rev-parse", "--absolute-git-dir")
+		result, err := gitOutput(x, x.CurrentDirectory, "rev-parse", "--absolute-git-dir", "--is-bare-repository")
 		if err != nil {
-			return "", fmt.Errorf("not inside a worktree: pass a worktree name or run inside a worktree")
+			return "", fmt.Errorf("not inside a worktree: pass a selector or run inside a worktree")
 		}
-		bare, err := gitOutput(x, x.CurrentDirectory, "rev-parse", "--is-bare-repository")
-		if err != nil {
-			return "", err
+		gitDir, bare, _ := strings.CutLast(result.stdout, "\n")
+		if bare == "true" {
+			return "", fmt.Errorf("not inside a worktree: pass a selector or run inside a worktree")
 		}
-		if bare.stdout == "true" {
-			return "", fmt.Errorf("not inside a worktree: pass a worktree name or run inside a worktree")
+		return filepath.Clean(gitDir), nil
+	}
+	if !requireWorktree {
+		if repoName, found := strings.CutPrefix(args[0], "@"); found {
+			if repoName == "" {
+				return "", fmt.Errorf("missing repository name after @")
+			}
+			repo, err := x.registeredRepoByName(repoName)
+			if err != nil {
+				return "", err
+			}
+			return repo.GitDir, nil
 		}
-		return filepath.Clean(gitDir.stdout), nil
 	}
 	selection := repoSelection{runtime: x}
 	_, _, worktree, err := selection.resolveQualifiedWorktree(input, args[0])

@@ -83,7 +83,8 @@ timber list @owner/repo --pr --json
 # Resolve per-worktree notes without opening an editor.
 timber todo feature/login@owner/repo --worktree --path
 timber todo feature/login@owner/repo --worktree --json
-# Resolve the repository-wide list using a worktree selector.
+# Resolve the repository-wide list directly or through a worktree.
+timber todo @owner/repo --path
 timber todo feature/login@owner/repo --path
 timber todo --json
 
@@ -166,7 +167,7 @@ timber move feature/login@owner/repo ../login
 - `todo --path` and `todo --json` create a missing TODO file inside the Git directory.
   By default the file is `TODO.md` in the common Git directory; with `--worktree`, it is `TODO.md` in the worktree's Git directory.
   In a main checkout, both scopes use the same file.
-  The positional selector still selects a worktree and thereby identifies its repository.
+  Use `@<repo>` to select the repository directly or a worktree selector to identify it through a worktree.
   Repository TODO items do not affect status counts for linked worktrees.
   Resolve the path instead of writing a checkout-root TODO.md.
   Notes are local Git state, not committed source; preserve worktree notes before removal.

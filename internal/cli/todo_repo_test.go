@@ -11,6 +11,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTodoOpensRegisteredRepoWithoutWorktree(t *testing.T) {
+	t.Parallel()
+	repository := newTestRepository(t)
+	log := filepath.Join(resolvedTempDir(t), "editor.log")
+	editor := installFakeEditor(t, log)
+	runtime := withTestEnvironment(repository.runtime, "EDITOR="+editor)
+
+	result := runTimberFromWithRuntime(t, runtime, repository.home, "todo", at(testRepoName, ""))
+	require.NoError(t, result.err, result.stderr)
+	args, err := os.ReadFile(log)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(repository.barePath, "TODO.md"), strings.TrimSpace(string(args)))
+
+	for _, flag := range []string{"--worktree", "--both"} {
+		result := repository.runTimber(t, "todo", at(testRepoName, ""), flag)
+		require.ErrorContains(t, result.err, "worktree name is required")
+	}
+}
+
 func TestTodoRepoSharedAcrossWorktrees(t *testing.T) {
 	t.Parallel()
 

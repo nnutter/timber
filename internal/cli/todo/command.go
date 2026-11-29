@@ -28,7 +28,7 @@ type Dependencies struct {
 	HomeDirectory     string
 	Environment       []string
 	SkillContent      string
-	ResolveGitDir     func(io.Reader, []string) (string, error)
+	ResolveGitDir     func(io.Reader, []string, bool) (string, error)
 	ResolveRepoGitDir func(string) (string, error)
 	Command           func(context.Context, string, ...string) *exec.Cmd
 	Complete          func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective)
@@ -116,7 +116,7 @@ func New(deps Dependencies) *cobra.Command {
 	options := &todoCommandOptions{deps: deps}
 
 	command := &cobra.Command{
-		Use:               "todo [name[@repo]]",
+		Use:               "todo [name[@repo]|@repo]",
 		Short:             "Open the repository or worktree TODO list",
 		Args:              cobra.MaximumNArgs(1),
 		RunE:              options.Execute,
@@ -194,7 +194,8 @@ func installTodoOnly(x *todoCommandOptions, command *cobra.Command, args []strin
 }
 
 func resolveTodoFiles(x *todoCommandOptions, command *cobra.Command, args []string) ([]string, error) {
-	worktreeDir, err := x.deps.ResolveGitDir(command.InOrStdin(), args)
+	requireWorktree := x.worktree || !isFalse(x.both)
+	worktreeDir, err := x.deps.ResolveGitDir(command.InOrStdin(), args, requireWorktree)
 	if err != nil {
 		return nil, err
 	}

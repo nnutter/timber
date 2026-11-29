@@ -112,7 +112,7 @@ func TestRuntimeWorktreeGitDirHoldsWorktreeTodoFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(gitDir))
 
-	resolvedGitDir, err := testRepository.runtime.ResolveTodoGitDir(&bytes.Buffer{}, []string{at(testRepoName, branchName)})
+	resolvedGitDir, err := testRepository.runtime.ResolveTodoGitDir(&bytes.Buffer{}, []string{at(testRepoName, branchName)}, true)
 	require.NoError(t, err)
 	assert.Equal(t, gitDir, resolvedGitDir)
 }
