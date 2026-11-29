@@ -651,15 +651,14 @@ func (runtime Runtime) RemoveRepo(repoName string) error {
 
 // RemoveWorktree resolves a worktree selector and removes it. It returns the
 // data the CLI reports and avoids Timber command types in its signature.
-func (runtime Runtime) RemoveWorktree(input io.Reader, raw string, force bool, warn func(string) error) (string, string, string, bool, error) {
+func (runtime Runtime) RemoveWorktree(input io.Reader, raw string, force bool) (string, string, string, bool, error) {
 	selection := repoSelection{runtime: runtime}
 	_, repository, worktree, err := selection.resolveQualifiedWorktree(input, raw)
 	if err != nil {
 		return "", "", "", false, err
 	}
-	progress := runtime.todoProgressForWorktree(worktree, true, false)
-	if open := progress.Total - progress.Done; open > 0 {
-		if err := warn(fmt.Sprintf("worktree %q has %d unresolved TODO item(s)", worktree.Name, open)); err != nil {
+	if !force {
+		if err := runtime.checkWorktreeTodoForRemoval(worktree); err != nil {
 			return "", "", "", false, err
 		}
 	}
@@ -937,6 +936,17 @@ func (x Runtime) buildRepositoryRenamePlan(oldName string, requestedNewName stri
 		return repositoryRenamePlan{}, err
 	}
 	return plan, nil
+}
+
+func (x Runtime) checkWorktreeTodoForRemoval(worktree managedWorktree) error {
+	progress, err := x.readWorktreeTodoProgress(worktree)
+	if err != nil {
+		return fmt.Errorf("check TODOs for worktree %q: %w", worktree.Name, err)
+	}
+	if open := progress.Total - progress.Done; open > 0 {
+		return fmt.Errorf("worktree %q has %d unresolved TODO item(s); use --force to remove it", worktree.Name, open)
+	}
+	return nil
 }
 
 func (x Runtime) collectManagedWorktrees(repos []registeredRepo) ([]managedWorktree, error) {
@@ -1779,6 +1789,14 @@ func (runtime Runtime) pullRequestTarget(input io.Reader, draft PullRequestDraft
 // recordMovedWorktreeName preserves the worktree's selector name when the
 // move leaves the standard managed layout. A worktree without an explicit
 // name keeps deriving it from the new path.
+func (x Runtime) readWorktreeTodoProgress(worktree managedWorktree) (todo.Progress, error) {
+	gitDir, err := x.worktreeGitDir(worktree.Path)
+	if err != nil {
+		return todo.Progress{}, err
+	}
+	return todo.ReadProgress(gitDir)
+}
+
 func (x Runtime) recordMovedWorktreeName(worktree managedWorktree, targetPath string) error {
 	branchName := worktree.branchName()
 	if branchName == "" || !isSame(worktree.Name, branchName) {
@@ -2037,11 +2055,7 @@ func (x Runtime) todoProgressForWorktree(worktree managedWorktree, enabled, json
 	if isSame(enabled, false) && isSame(jsonOutput, false) {
 		return todo.Progress{}
 	}
-	gitDir, err := x.worktreeGitDir(worktree.Path)
-	if err != nil {
-		return todo.Progress{}
-	}
-	progress, err := todo.ReadProgress(gitDir)
+	progress, err := x.readWorktreeTodoProgress(worktree)
 	if err != nil {
 		return todo.Progress{}
 	}

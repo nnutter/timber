@@ -428,7 +428,7 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `switch` | Shell-only: `cd` into a worktree, creating it first with `-c` |
 | `list` | List worktrees with merge/dirtiness status, optional TODO.md progress (`-t`/`--todo`, implied by `--json`), and optional commit review progress (`-r`/`--review`, implied by `--json`; `--json`, `--pr`, `--sort`, `-L`/`--location` for checkout paths in the last column, `--locations-only` for one path per line) |
 | `prune` | Remove clean, merged worktrees (`--dry-run`, `--prompt`) |
-| `remove` | Remove one worktree and delete its branch (`--force` overrides safety) |
+| `remove` | Remove one worktree and delete its branch (`--force` overrides safety checks, including unresolved worktree TODOs) |
 | `move` | Move a worktree checkout to a new path (`name[@repo] <path>`) |
 | `pr create` | Open a GitHub pull request for a pushed worktree branch (`--title`, `--body`, `--base`, `--draft`) |
 | `status` | Show Git, review, and pull request status alongside worktree and repository TODO progress |

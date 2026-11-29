@@ -169,6 +169,7 @@ timber move feature/login@owner/repo ../login
   In a main checkout, both scopes use the same file.
   Use `@<repo>` to select the repository directly or a worktree selector to identify it through a worktree.
   Repository TODO items do not affect status counts for linked worktrees.
+  `timber remove` requires `--force` to remove a worktree with unresolved TODO items.
   Resolve the path instead of writing a checkout-root TODO.md.
   Notes are local Git state, not committed source; preserve worktree notes before removal.
 - `bump` changes shared repository state: it creates a tag, and pushes it to `origin` unless `--no-push` is set.

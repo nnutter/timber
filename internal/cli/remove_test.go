@@ -52,18 +52,28 @@ func TestRemoveWithNoArgsRemovesCurrentWorktree(t *testing.T) {
 	testRepository.assertPathMissing(t, testRepository.worktreePath(branchName))
 }
 
-func TestRemoveWarnsAboutUnresolvedWorktreeTODOs(t *testing.T) {
+func TestRemoveBlocksUnresolvedWorktreeTODOs(t *testing.T) {
 	t.Parallel()
 	repository := newTestRepository(t)
 	const name = "feature/unresolved-todos"
 	require.NoError(t, repository.runTimber(t, "create", at(testRepoName, name)).err)
 	path := repository.worktreePath(name)
-	writeTodoFile(t, todoPathForWorktree(t, path), "- [ ] Local task\n- [x] Done\n")
+	worktreeTodo := todoPathForWorktree(t, path)
+	const notes = "- [ ] Local task\n- [x] Done\n"
+	writeTodoFile(t, worktreeTodo, notes)
 	writeTodoFile(t, filepath.Join(repository.barePath, "TODO.md"), "- [ ] Repo task\n")
 
 	result := repository.runTimberFrom(t, path, "remove")
+	require.ErrorContains(t, result.err, "1 unresolved TODO")
+	repository.assertPathPresent(t, path)
+	contents, err := os.ReadFile(worktreeTodo)
+	require.NoError(t, err)
+	assert.Equal(t, notes, string(contents))
+	runGitCommand(t, repository.barePath, "show-ref", "--verify", "refs/heads/"+name)
+
+	writeTodoFile(t, worktreeTodo, "- [x] Local task\n- [x] Done\n")
+	result = repository.runTimberFrom(t, path, "remove")
 	require.NoError(t, result.err, result.stderr)
-	assert.Contains(t, result.stderr, "1 unresolved TODO")
 	repository.assertPathMissing(t, path)
 	repository.assertPathPresent(t, filepath.Join(repository.barePath, "TODO.md"))
 }
@@ -145,6 +155,7 @@ func TestRemoveForceRemovesDirtyUnmergedWorktree(t *testing.T) {
 	require.NoError(t, testRepository.runTimber(t, "create", at(testRepoName, branchName)).err)
 	testRepository.commitFileInWorktree(t, branchName, "extra.txt", "extra\n")
 	testRepository.writeFileInWorktree(t, branchName, "dirty.txt", "dirty\n")
+	writeTodoFile(t, todoPathForWorktree(t, testRepository.worktreePath(branchName)), "- [ ] Local task\n")
 
 	result := testRepository.runTimber(t, "remove", "--force", at(testRepoName, branchName))
 	require.NoError(t, result.err, result.stderr)
