@@ -98,7 +98,14 @@ run = "hk check --all"
 
 [tasks.validate]
 description = "Run checks and tests without applying fixes"
-run = [{ task = "check" }, { task = "test" }]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+npm ci --ignore-scripts
+mise install
+mise run test
+mise run check
+'''
 
 [tasks.on-start]
 description = "Pi mise-hooks: run fixes, tests, and checks before agent starts"
