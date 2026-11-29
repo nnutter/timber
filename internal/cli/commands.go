@@ -17,9 +17,6 @@ import (
 	clicreate "github.com/nnutter/timber/internal/cli/create"
 	"github.com/nnutter/timber/internal/cli/generate"
 	cligit "github.com/nnutter/timber/internal/cli/git"
-	cliherdr "github.com/nnutter/timber/internal/cli/herdr"
-	"github.com/nnutter/timber/internal/cli/herdr/install"
-	"github.com/nnutter/timber/internal/cli/herdr/space"
 	clihooks "github.com/nnutter/timber/internal/cli/hooks"
 	clilist "github.com/nnutter/timber/internal/cli/list"
 	climove "github.com/nnutter/timber/internal/cli/move"
@@ -39,7 +36,6 @@ import (
 	clireview "github.com/nnutter/timber/internal/cli/review"
 	cliswitch "github.com/nnutter/timber/internal/cli/switch"
 	clitodo "github.com/nnutter/timber/internal/cli/todo"
-	clitui "github.com/nnutter/timber/internal/cli/tui"
 	"github.com/nnutter/timber/internal/cli/worktreeoutput"
 	"github.com/nnutter/timber/internal/display"
 	"github.com/nnutter/timber/internal/timber"
@@ -57,12 +53,9 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		Created: func(output io.Writer, path string) error {
 			return worktreeoutput.ReportCreated(output, renderStatus, path)
 		},
-		HerdrOpened: func(output io.Writer, name string) error {
-			return worktreeoutput.ReportHerdrOpened(output, renderStatus, name)
-		},
 	}
-	create := func(ctx context.Context, input io.Reader, output io.Writer, repoName, raw, explicitPath string, hasExplicitPath bool, upstream string, herdr, noHerdr bool) (string, bool, error) {
-		return runtime.CreateManagedWorktree(ctx, input, output, repoName, raw, explicitPath, hasExplicitPath, upstream, herdr, noHerdr, createReporters)
+	create := func(ctx context.Context, input io.Reader, output io.Writer, repoName, raw, explicitPath string, hasExplicitPath bool, upstream string) (string, error) {
+		return runtime.CreateManagedWorktree(ctx, input, output, repoName, raw, explicitPath, hasExplicitPath, upstream, createReporters)
 	}
 	return []*cobra.Command{
 		clibump.New(clibump.Dependencies{
@@ -173,7 +166,6 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		clireview.New(runtime.CurrentDirectory, runtime.HomeDirectory, runtime.ReviewSkillContent, func() (coreconfig.Models, error) {
 			return coreconfig.LoadModels(filepath.Join(runtime.ConfigHome, "timber", "model.json"))
 		}),
-		herdrCommand(runtime),
 		cliswitch.New(cliswitch.Dependencies{
 			Resolve:        runtime.ResolveSwitchWorktree,
 			Create:         create,
@@ -191,11 +183,6 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 			CompleteRepoSuffix: cliComplete.RepoSuffix(runtime),
 		}),
 		cliquotas.New(cliquotas.Dependencies{}),
-		clitui.New(clitui.Dependencies{
-			Run: func(ctx context.Context, input io.Reader, output, stdout io.Writer, herdr, noHerdr, noTitle bool) error {
-				return runtime.RunTUI(ctx, input, output, stdout, herdr, noHerdr, noTitle, bubbleteaCreateWizardPrompter{}, createReporters)
-			},
-		}),
 		generate.New(runtime.DataHome),
 	}
 }
@@ -208,37 +195,9 @@ func todoCommand(runtime timber.Runtime) *cobra.Command {
 		Environment:       runtime.Environment,
 		SkillContent:      runtime.TodoSkillContent,
 		Command:           runtime.NewCommand,
-		Complete:          cliComplete.QualifiedWorktreeNames(runtime),
+		Complete:          cliComplete.QualifiedTodoNames(runtime),
 		RenderStatus:      func(message string) string { return display.StatusStyle.Render(message) },
 		ResolveGitDir:     runtime.ResolveTodoGitDir,
 		ResolveRepoGitDir: runtime.ResolveTodoRepoGitDir,
 	})
-}
-
-func herdrCommand(runtime timber.Runtime) *cobra.Command {
-	renderStatus := func(message string) string { return display.StatusStyle.Render(message) }
-	installDeps := install.Dependencies{
-		Directory:      runtime.HerdrPluginDirectory(),
-		ConfigFile:     runtime.HerdrConfigFile(),
-		KeybindingTOML: timber.HerdrKeybindingTOML,
-		Link: func(ctx context.Context, destination string) error {
-			return runtime.LinkHerdrPlugin(ctx, destination)
-		},
-		RenderStatus: renderStatus,
-	}
-	spaceDeps := space.Dependencies{
-		Resolve: func(input io.Reader, raw string) (space.Worktree, error) {
-			repo, name, path, err := runtime.ResolveHerdrWorktree(input, raw)
-			return space.Worktree{Repo: repo, Name: name, Path: path}, err
-		},
-		Open: func(ctx context.Context, worktree space.Worktree) error {
-			return runtime.OpenHerdrSpace(ctx, worktree.Repo, worktree.Name, worktree.Path)
-		},
-		Define: func(ctx context.Context, worktree space.Worktree) error {
-			return runtime.DefineHerdrSpace(ctx, worktree.Repo, worktree.Name, worktree.Path)
-		},
-		Complete:     cliComplete.QualifiedWorktreeNames(runtime),
-		RenderStatus: renderStatus,
-	}
-	return cliherdr.New(installDeps, spaceDeps)
 }

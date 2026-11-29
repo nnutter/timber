@@ -17,5 +17,5 @@ exclude = List("**/testdata/**", ".mise/locks")
 // they order the steps of each hook that fixes: the steps that rewrite files
 // run in the order their edits must land, and every step that only reads waits
 // for the last fixer, so the readers run together. `check` sets no order.
-// Include the shell plugin and the Pi extension alongside Go and skills.
+// Include shell scripts and the Pi extension alongside Go and skills.
 hooks = Hooks.all(List("go", "toml", "yaml", "agentskills", "shell", "json", "ts-backend"))

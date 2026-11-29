@@ -12,7 +12,7 @@ Set Padding 16
 Hide
 Type "export DEMO_HOME=$(mktemp -d)"
 Enter
-Type "export HOME=$DEMO_HOME XDG_DATA_HOME=$DEMO_HOME/.local/share TIMBER_WORKTREE_ROOT=$DEMO_HOME/worktrees GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null HERDR_ENV="
+Type "export HOME=$DEMO_HOME XDG_DATA_HOME=$DEMO_HOME/.local/share TIMBER_WORKTREE_ROOT=$DEMO_HOME/worktrees GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null"
 Enter
 Type "go build -o $DEMO_HOME/bin/timber ."
 Enter

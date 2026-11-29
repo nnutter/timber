@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
@@ -92,7 +95,7 @@ func TestQuotasTUINeedsATerminal(t *testing.T) {
 			require.Fail(t, "read the services")
 			return quotas.Snapshot{}, nil
 		},
-		RunTUI: func(context.Context, io.Reader, io.Writer, quotas.Reader) error {
+		RunTUI: func(context.Context, io.Reader, io.Writer, quotas.Reader, quotas.Warmer) error {
 			require.Fail(t, "started the tui")
 			return nil
 		},
@@ -163,7 +166,7 @@ func TestQuotasJSONAndTUICannotCombine(t *testing.T) {
 			require.Fail(t, "read the services")
 			return quotas.Snapshot{}, nil
 		},
-		RunTUI: func(context.Context, io.Reader, io.Writer, quotas.Reader) error {
+		RunTUI: func(context.Context, io.Reader, io.Writer, quotas.Reader, quotas.Warmer) error {
 			require.Fail(t, "started the tui")
 			return nil
 		},
@@ -207,7 +210,7 @@ func TestQuotasHidesOpenCodeRollingUnlessAsked(t *testing.T) {
 	command := New(Dependencies{
 		Read:        read,
 		Interactive: func(io.Reader) bool { return true },
-		RunTUI: func(_ context.Context, _ io.Reader, _ io.Writer, read quotas.Reader) error {
+		RunTUI: func(_ context.Context, _ io.Reader, _ io.Writer, read quotas.Reader, _ quotas.Warmer) error {
 			var err error
 			refreshed, err = read(t.Context(), true)
 			return err
@@ -221,6 +224,81 @@ func TestQuotasHidesOpenCodeRollingUnlessAsked(t *testing.T) {
 	require.Len(t, refreshed.Reports, 1)
 	require.Len(t, refreshed.Reports[0].Limits, 1)
 	assert.Equal(t, "Month", refreshed.Reports[0].Limits[0].Label)
+}
+
+func TestQuotasAutomaticallyWarmsAntigravityOnlyWhenStillAtZero(t *testing.T) {
+	type usage struct {
+		percent float64
+		id      string
+	}
+	type testCase struct {
+		name    string
+		initial usage
+		recheck []usage
+		want    string
+	}
+	unused := usage{id: "google-ai-gemini-models"}
+	for _, tc := range []testCase{
+		{
+			name: "Google AI window still unused", initial: unused,
+			recheck: []usage{unused}, want: "--prompt\nare you there?\n",
+		},
+		{
+			name: "Google AI window used during wait", initial: unused,
+			recheck: []usage{{percent: 1, id: unused.id}},
+		},
+		{
+			name: "original Google AI window missing", initial: unused,
+			recheck: []usage{{id: "google-ai-another-group"}},
+		},
+		{
+			name: "only Codex window unused", initial: usage{percent: 1, id: unused.id},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			agent := filepath.Join(dir, "antigravity")
+			const script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.args\"\n"
+			require.NoError(t, os.WriteFile(agent, []byte(script), 0o700))
+			synctest.Test(t, func(t *testing.T) {
+				var stdout bytes.Buffer
+				var calls int
+				started := time.Now()
+				reports := append([]usage{tc.initial}, tc.recheck...)
+				command := New(Dependencies{Read: func(_ context.Context, fresh bool) (quotas.Snapshot, error) {
+					require.True(t, fresh)
+					require.Less(t, calls, len(reports))
+					if calls > 0 {
+						assert.NotEmpty(t, stdout.String())
+						assert.LessOrEqual(t, time.Since(started), 5*time.Minute)
+					}
+					current := reports[calls]
+					calls++
+					return quotas.Snapshot{Reports: []quotas.Report{
+						{ID: "openai-codex", OK: true, Limits: []quotas.Limit{
+							{Label: "5 hours", Window: 5 * time.Hour},
+						}},
+						{ID: current.id, OK: true, Limits: []quotas.Limit{
+							{Label: "5 hours", Window: 5 * time.Hour, Percent: current.percent},
+						}},
+					}}, nil
+				}})
+				command.SetOut(&stdout)
+				command.SetArgs([]string{"--json"})
+				require.NoError(t, command.ExecuteContext(t.Context()))
+				assert.Equal(t, len(reports), calls)
+			})
+			path := agent + ".args"
+			if tc.want == "" {
+				assert.NoFileExists(t, path)
+				return
+			}
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(got))
+		})
+	}
 }
 
 func quotasOutput(t *testing.T, read quotas.Reader, args ...string) string {

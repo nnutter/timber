@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/viewport"
@@ -45,16 +46,30 @@ type Reader func(context.Context, bool) (Snapshot, error)
 // chosen, and moves the clocks in between, because the plan to spend changes
 // as a window runs down. The wheel and a touch drag scroll the report; the
 // program has to ask for those events or the terminal keeps them.
-func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader) error {
+func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader, warm Warmer) error {
 	if read == nil {
 		read = NewCollector().Reports
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	var pendingWarm sync.WaitGroup
+	defer func() {
+		cancel()
+		// Bubble Tea does not wait for commands to finish on shutdown.
+		pendingWarm.Wait()
+	}()
 	model := newScreen(func(fresh bool) (Snapshot, error) {
 		return read(ctx, fresh)
 	})
+	if warm != nil {
+		model.warm = func(snapshot Snapshot) tea.Cmd {
+			done := make(chan error, 1)
+			pendingWarm.Go(func() { done <- warm(ctx, snapshot) })
+			return func() tea.Msg { return warmedMsg{err: <-done} }
+		}
+	}
 	options := []tea.ProgramOption{tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx)}
 	if input != nil {
 		options = append(options, tea.WithInput(input))
@@ -74,6 +89,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader) er
 
 type screen struct {
 	read     func(bool) (Snapshot, error)
+	warm     func(Snapshot) tea.Cmd
 	now      time.Time
 	width    int
 	height   int
@@ -84,6 +100,8 @@ type screen struct {
 	ready    bool
 	reading  bool
 	problem  string
+	warming  bool
+	warmErr  error
 	interval time.Duration
 	// pollID is the timer the screen is waiting on. An older timer is ignored.
 	pollID int
@@ -125,6 +143,10 @@ func (s *screen) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return s.refresh()
 	case fetchedMsg:
 		return s.took(message)
+	case warmedMsg:
+		s.warming = false
+		s.warmErr = message.err
+		return s, nil
 	}
 	return s, nil
 }
@@ -157,12 +179,23 @@ func (s *screen) body() string {
 			out.WriteString("\n\n")
 			out.WriteString(mutedStyle.Render(s.problem))
 		}
+		if s.warmErr != nil {
+			out.WriteString("\n\n")
+			out.WriteString(mutedStyle.Render(s.warmErr.Error()))
+		}
 	case s.problem != "":
 		out.WriteString(mutedStyle.Render(s.problem))
 	default:
 		out.WriteString("Reading usage…")
 	}
 	return out.String()
+}
+
+func (s *screen) cannotWarm() bool {
+	if s.warm == nil {
+		return true
+	}
+	return s.warming
 }
 
 func (s *screen) choosePoll(interval time.Duration) (tea.Model, tea.Cmd) {
@@ -302,7 +335,12 @@ func (s *screen) took(message fetchedMsg) (tea.Model, tea.Cmd) {
 		s.problem = ""
 	}
 	s.sync()
-	return s, s.armPoll(s.interval)
+	poll := s.armPoll(s.interval)
+	if message.err != nil || s.cannotWarm() {
+		return s, poll
+	}
+	s.warming = true
+	return s, tea.Batch(poll, s.warm(message.snapshot))
 }
 
 func startingDrag(message tea.MouseMsg) bool {
@@ -346,6 +384,8 @@ func pollInterval(key string) (time.Duration, bool) {
 }
 
 type ageMsg time.Time
+
+type warmedMsg struct{ err error }
 
 type refreshMsg struct {
 	id int

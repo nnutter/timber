@@ -50,8 +50,6 @@ type Runtime struct {
 	WorktreeRoot       string
 	TemporaryDirectory string
 
-	HerdrEnvironment bool
-
 	// RepoPrompter selects a repository when interactive resolution is needed.
 	RepoPrompter RepoPrompter
 
@@ -59,12 +57,8 @@ type Runtime struct {
 	SwitchPathFile string
 	RenamePathFile string
 
-	// Environment is passed to child processes such as git and herdr.
+	// Environment is passed to child processes such as git.
 	Environment []string
-
-	// HerdrExecutable overrides the executable used for Herdr commands. It is
-	// primarily useful for tests; an empty value uses PATH lookup.
-	HerdrExecutable string
 
 	// GhExecutable overrides the executable used for GitHub commands. It is
 	// primarily useful for tests; an empty value uses PATH lookup.
@@ -136,40 +130,30 @@ func (runtime Runtime) AddRepo(source, name, alias string) (string, string, erro
 	return repoName, targetPath, nil
 }
 
-// BumpTag creates the next semantic version tag on the commit that the
-// selector names and pushes it to origin unless request.NoPush is set.
-//
-// A worktree name tags that worktree's commit. @<repo> without a worktree name
-// tags the repository's default branch, so a release names the commit that
-// origin serves and works outside a Git directory. Without a selector the bump
-// tags the worktree that contains the current directory.
-//
-// Tags belong to the repository, not to one worktree, so any worktree of a
-// repository sees and bumps the same tags.
-//
-// The fetch and the comparison with the upstream run first: a stale tag list
-// would repeat a version, and a stale checkout would tag an outdated commit.
-// A repository without a remote is not refreshed and still bumps locally.
+// BumpTag fetches origin and creates the next semantic version tag on the
+// commit at origin/HEAD. The selector identifies the repository. The tag is
+// pushed to origin unless request.NoPush is set.
 //
 // With request.Release it also creates a draft GitHub release for the new tag
 // and opens its URL in the browser unless request.NoOpen is set. A missing or
 // failing browser is a warning on output, not a failed bump.
 func (runtime Runtime) BumpTag(ctx context.Context, input io.Reader, output io.Writer, request TagBump) (BumpResult, error) {
-	target, err := runtime.resolveBumpTarget(input, request.Raw)
+	repository, err := runtime.resolveBumpRepository(input, request.Raw)
 	if err != nil {
 		return BumpResult{}, err
 	}
-	if err := refreshBeforeBump(runtime, target.directory, target.branch); err != nil {
+	commit, err := fetchBumpCommit(repository)
+	if err != nil {
 		return BumpResult{}, err
 	}
-	tag, err := createBumpedTag(runtime, target, request)
+	tag, err := createBumpedTag(runtime, repository.GitDir, commit, request)
 	if err != nil {
 		return BumpResult{}, err
 	}
 	if !request.Release {
 		return BumpResult{Tag: tag}, nil
 	}
-	url, err := createDraftRelease(ctx, runtime, target.directory, tag)
+	url, err := createDraftRelease(ctx, runtime, repository.GitDir, tag)
 	if err != nil {
 		return BumpResult{}, err
 	}
@@ -224,28 +208,28 @@ func (runtime Runtime) ConfigureWorktreeHooks(worktreePath string) error {
 }
 
 // CreateManagedWorktree creates a managed worktree and runs automatic setup.
-// It returns the worktree path and whether a Herdr workspace was opened.
+// It returns the worktree path.
 // hasExplicitPath selects a custom location; otherwise the managed layout
 // is used. An empty explicit path is an error, matching CLI validation.
-func (runtime Runtime) CreateManagedWorktree(ctx context.Context, input io.Reader, output io.Writer, repoName, raw, explicitPath string, hasExplicitPath bool, upstream string, herdr, noHerdr bool, reporters CreateReporters) (string, bool, error) {
-	if err := validateCreateReporters(runtime, herdr, noHerdr, reporters); err != nil {
-		return "", false, err
+func (runtime Runtime) CreateManagedWorktree(ctx context.Context, input io.Reader, output io.Writer, repoName, raw, explicitPath string, hasExplicitPath bool, upstream string, reporters CreateReporters) (string, error) {
+	if err := validateCreateReporters(reporters); err != nil {
+		return "", err
 	}
 	created, err := createWorktreeCheckout(runtime, input, repoName, raw, explicitPath, hasExplicitPath, upstream)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	if err := reporters.Created(output, created.path); err != nil {
-		return "", false, err
+		return "", err
 	}
 	runtime.autoTrustMise(ctx, input, output, created.repository, created.upstream, created.path, reporters.SetupPrompt, reporters.SetupWarning)
 	runtime.autoInstallHKHooks(ctx, input, output, created.repository, created.upstream, created.path, reporters.SetupPrompt, reporters.SetupWarning)
 	// Run after hook installation so the worktree hooks directory keeps the
 	// hooks a hook manager just installed.
 	if err := runtime.ConfigureWorktreeHooks(created.path); err != nil {
-		return "", false, err
+		return "", err
 	}
-	return openCreatedHerdr(ctx, runtime, output, created, herdr, noHerdr, reporters)
+	return created.path, nil
 }
 
 // CreatePullRequest opens a GitHub pull request for a managed worktree and
@@ -298,12 +282,6 @@ func (runtime Runtime) CreatePullRequest(ctx context.Context, input io.Reader, d
 	return "", fmt.Errorf("GitHub created a pull request without a URL")
 }
 
-// DefineHerdrSpace defines Herdr tabs in the current space for the
-// identified worktree.
-func (x Runtime) DefineHerdrSpace(ctx context.Context, repo, name, path string) error {
-	return x.defineCurrentHerdrSpace(ctx, managedWorktree{Repo: repo, Name: name, Path: path})
-}
-
 // FixRepos moves legacy bare repositories into the worktree root, records the
 // repository settings Timber expects, and repairs stale worktrees. It returns
 // one status message per action for CLI reporting.
@@ -353,16 +331,6 @@ func (runtime Runtime) GitDirForDirectory(directory string) (string, error) {
 		return "", fmt.Errorf("not inside a worktree: pass a worktree name or @<repo> or run inside a worktree")
 	}
 	return filepath.Clean(gitDirResult.stdout), nil
-}
-
-// HerdrConfigFile is the Herdr configuration file that lists keybindings.
-func (x Runtime) HerdrConfigFile() string {
-	return x.herdrConfigFilePath()
-}
-
-// HerdrPluginDirectory is the directory the Herdr plugin is installed to.
-func (x Runtime) HerdrPluginDirectory() string {
-	return x.herdrPluginInstallDirectory()
 }
 
 // ImportRepo converts an existing clone into a managed Timber repository.
@@ -426,12 +394,6 @@ func (runtime Runtime) InitRepo(name, initialBranch string) (string, string, err
 	}
 
 	return repoName, targetPath, nil
-}
-
-// LinkHerdrPlugin links the installed Herdr plugin.
-func (x Runtime) LinkHerdrPlugin(ctx context.Context, destination string) error {
-	_, err := x.runHerdr(ctx, "plugin", "link", destination, "--enabled")
-	return err
 }
 
 // ListRepos returns registered repositories in name order. When details is
@@ -513,11 +475,6 @@ func (runtime Runtime) MoveWorktree(input io.Reader, raw string, destination str
 // executable overrides applied. It exposes process creation for CLI wiring.
 func (x Runtime) NewCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	return x.command(ctx, name, args...)
-}
-
-// OpenHerdrSpace opens a Herdr workspace for the identified worktree.
-func (x Runtime) OpenHerdrSpace(ctx context.Context, repo, name, path string) error {
-	return x.openHerdrSpace(ctx, managedWorktree{Repo: repo, Name: name, Path: path})
 }
 
 // PruneWorktrees removes merged and clean managed worktrees. With prompt it
@@ -684,15 +641,14 @@ func (runtime Runtime) RemoveRepo(repoName string) error {
 
 // RemoveWorktree resolves a worktree selector and removes it. It returns the
 // data the CLI reports and avoids Timber command types in its signature.
-func (runtime Runtime) RemoveWorktree(input io.Reader, raw string, force bool, warn func(string) error) (string, string, string, bool, error) {
+func (runtime Runtime) RemoveWorktree(input io.Reader, raw string, force bool) (string, string, string, bool, error) {
 	selection := repoSelection{runtime: runtime}
 	_, repository, worktree, err := selection.resolveQualifiedWorktree(input, raw)
 	if err != nil {
 		return "", "", "", false, err
 	}
-	progress := runtime.todoProgressForWorktree(worktree, true, false)
-	if open := progress.Total - progress.Done; open > 0 {
-		if err := warn(fmt.Sprintf("worktree %q has %d unresolved TODO item(s)", worktree.Name, open)); err != nil {
+	if !force {
+		if err := runtime.checkWorktreeTodoForRemoval(worktree); err != nil {
 			return "", "", "", false, err
 		}
 	}
@@ -793,17 +749,6 @@ func (runtime Runtime) ResolveGitSelector(input io.Reader, candidate string) (st
 	return worktree.Path, "", true, nil
 }
 
-// ResolveHerdrWorktree resolves a worktree selector to its repository,
-// name, and path for Herdr operations.
-func (x Runtime) ResolveHerdrWorktree(input io.Reader, raw string) (repo, name, path string, err error) {
-	selection := repoSelection{runtime: x}
-	_, _, worktree, err := selection.resolveQualifiedWorktree(input, raw)
-	if err != nil {
-		return "", "", "", err
-	}
-	return worktree.Repo, worktree.Name, worktree.Path, nil
-}
-
 // ResolveSwitchWorktree resolves a worktree selector to its name and path.
 // alreadyIn reports whether the current directory is already the target.
 func (runtime Runtime) ResolveSwitchWorktree(input io.Reader, raw, repoName string) (name, path string, alreadyIn bool, err error) {
@@ -838,20 +783,29 @@ func (runtime Runtime) ResolveSwitchWorktree(input io.Reader, raw, repoName stri
 	return name, path, same, nil
 }
 
-func (x Runtime) ResolveTodoGitDir(input io.Reader, args []string) (string, error) {
+func (x Runtime) ResolveTodoGitDir(input io.Reader, args []string, requireWorktree bool) (string, error) {
 	if len(args) == 0 {
-		gitDir, err := gitOutput(x, x.CurrentDirectory, "rev-parse", "--absolute-git-dir")
+		result, err := gitOutput(x, x.CurrentDirectory, "rev-parse", "--absolute-git-dir", "--is-bare-repository")
 		if err != nil {
-			return "", fmt.Errorf("not inside a worktree: pass a worktree name or run inside a worktree")
+			return "", fmt.Errorf("not inside a worktree: pass a selector or run inside a worktree")
 		}
-		bare, err := gitOutput(x, x.CurrentDirectory, "rev-parse", "--is-bare-repository")
-		if err != nil {
-			return "", err
+		gitDir, bare, _ := strings.CutLast(result.stdout, "\n")
+		if bare == "true" {
+			return "", fmt.Errorf("not inside a worktree: pass a selector or run inside a worktree")
 		}
-		if bare.stdout == "true" {
-			return "", fmt.Errorf("not inside a worktree: pass a worktree name or run inside a worktree")
+		return filepath.Clean(gitDir), nil
+	}
+	if !requireWorktree {
+		if repoName, found := strings.CutPrefix(args[0], "@"); found {
+			if repoName == "" {
+				return "", fmt.Errorf("missing repository name after @")
+			}
+			repo, err := x.registeredRepoByName(repoName)
+			if err != nil {
+				return "", err
+			}
+			return repo.GitDir, nil
 		}
-		return filepath.Clean(gitDir.stdout), nil
 	}
 	selection := repoSelection{runtime: x}
 	_, _, worktree, err := selection.resolveQualifiedWorktree(input, args[0])
@@ -871,41 +825,6 @@ func (x Runtime) ResolveTodoRepoGitDir(gitDir string) (string, error) {
 		return "", fmt.Errorf("resolve common git dir: %w", err)
 	}
 	return filepath.Clean(result.stdout), nil
-}
-
-// RunTUI runs the interactive worktree wizard using the supplied prompter.
-// A cancelled wizard returns nil without creating or opening anything.
-func (runtime Runtime) RunTUI(ctx context.Context, input io.Reader, output, stdout io.Writer, herdr, noHerdr, noTitle bool, prompter WizardPrompter, reporters CreateReporters) error {
-	if prompter == nil {
-		return errors.New("tui requires a wizard prompter")
-	}
-	repos, err := runtime.listRegisteredReposForWizard()
-	if err != nil {
-		return err
-	}
-
-	worktrees, err := runtime.listWorktreesForWizard(repos)
-	if err != nil {
-		return err
-	}
-
-	repoRefs := make([]RepoRef, 0, len(repos))
-	for _, repo := range repos {
-		repoRefs = append(repoRefs, repo.ref())
-	}
-	worktreeRefs := make([]WorktreeRef, 0, len(worktrees))
-	for _, worktree := range worktrees {
-		worktreeRefs = append(worktreeRefs, worktree.ref())
-	}
-	selection, err := prompter.Prompt(input, output, repoRefs, worktreeRefs, !noTitle)
-	if err != nil || isSame(selection.Cancelled, true) {
-		return err
-	}
-
-	if selection.Action == WizardActionOpen {
-		return runtime.openSelectedWorktree(ctx, output, selection, reporters)
-	}
-	return runtime.createSelectedWorktree(ctx, input, output, stdout, selection, herdr, noHerdr, reporters)
 }
 
 // SaveConfig saves the persistent Timber settings.
@@ -1009,6 +928,17 @@ func (x Runtime) buildRepositoryRenamePlan(oldName string, requestedNewName stri
 	return plan, nil
 }
 
+func (x Runtime) checkWorktreeTodoForRemoval(worktree managedWorktree) error {
+	progress, err := x.readWorktreeTodoProgress(worktree)
+	if err != nil {
+		return fmt.Errorf("check TODOs for worktree %q: %w", worktree.Name, err)
+	}
+	if open := progress.Total - progress.Done; open > 0 {
+		return fmt.Errorf("worktree %q has %d unresolved TODO item(s); use --force to remove it", worktree.Name, open)
+	}
+	return nil
+}
+
 func (x Runtime) collectManagedWorktrees(repos []registeredRepo) ([]managedWorktree, error) {
 	return x.collectWorktrees(repos, x.enrichManagedWorktree)
 }
@@ -1040,9 +970,6 @@ func (x Runtime) collectWorktrees(repos []registeredRepo, enrich worktreeEnriche
 }
 
 func (x Runtime) command(ctx context.Context, name string, args ...string) *exec.Cmd {
-	if name == "herdr" && !isEmpty(x.HerdrExecutable) {
-		name = x.HerdrExecutable
-	}
 	if name == "gh" && !isEmpty(x.GhExecutable) {
 		name = x.GhExecutable
 	}
@@ -1062,95 +989,6 @@ func (x Runtime) command(ctx context.Context, name string, args ...string) *exec
 
 func (x Runtime) configPath() string {
 	return filepath.Join(x.xdgConfigHome(), "timber", "config.toml")
-}
-
-func (x Runtime) createHerdrSpace(ctx context.Context, worktree managedWorktree) (herdrSpace, error) {
-	absolutePath, err := x.herdrWorktreePath(worktree)
-	if err != nil {
-		return herdrSpace{}, err
-	}
-
-	parentID, err := x.ensureHerdrParentWorkspace(ctx, worktree.Repo)
-	if err != nil {
-		return herdrSpace{}, err
-	}
-
-	output, err := x.runHerdr(
-		ctx,
-		"worktree", "open", "--workspace", parentID, "--path", absolutePath,
-		"--label", worktree.Name, "--no-focus",
-	)
-	if err != nil {
-		return herdrSpace{}, err
-	}
-
-	return parseHerdrSpace(x, output, absolutePath, qualifiedWorktreeName(worktree.Name, worktree.Repo))
-}
-
-func (runtime Runtime) createSelectedWorktree(
-	ctx context.Context,
-	input io.Reader,
-	output, stdout io.Writer,
-	selection WizardSelection,
-	herdr, noHerdr bool,
-	reporters CreateReporters,
-) error {
-	worktreePath, _, err := runtime.CreateManagedWorktree(
-		ctx,
-		input,
-		output,
-		selection.RepoName,
-		selection.WorktreeName,
-		"",
-		false,
-		"",
-		herdr,
-		noHerdr,
-		reporters,
-	)
-	if err != nil {
-		return err
-	}
-	return runtime.ReportCreatedWorktreePath(stdout, worktreePath)
-}
-
-func (x Runtime) currentHerdrSpace(ctx context.Context, worktree managedWorktree) (herdrSpace, error) {
-	absolutePath, err := x.herdrWorktreePath(worktree)
-	if err != nil {
-		return herdrSpace{}, err
-	}
-
-	output, err := x.runHerdr(ctx, "pane", "current", "--current")
-	if err != nil {
-		return herdrSpace{}, err
-	}
-	return parseCurrentHerdrSpace(x, output, absolutePath, qualifiedWorktreeName(worktree.Name, worktree.Repo))
-}
-
-// defaultBranchBumpTarget tags the default branch of a repository. The bare
-// repository is the common Git directory of every worktree, so the tag lands
-// where all of them see it.
-func (runtime Runtime) defaultBranchBumpTarget(repoName string) (bumpTarget, error) {
-	repository, repo, err := runtime.openRegisteredRepository(repoName)
-	if err != nil {
-		return bumpTarget{}, err
-	}
-	ref, err := repository.defaultBranchRef()
-	if err != nil {
-		return bumpTarget{}, fmt.Errorf("repository %q: %w", repoName, err)
-	}
-	return bumpTarget{directory: repo.BarePath, ref: string(ref)}, nil
-}
-
-func (x Runtime) defineCurrentHerdrSpace(ctx context.Context, worktree managedWorktree) error {
-	space, err := x.currentHerdrSpace(ctx, worktree)
-	if err != nil {
-		return err
-	}
-	if err := space.configure(ctx); err != nil {
-		return err
-	}
-	return space.focus(ctx)
 }
 
 // A qualified lookup walks only the target's ancestors. Use the same walk as
@@ -1407,50 +1245,6 @@ func (x Runtime) ensureConfigFile() error {
 	return nil
 }
 
-// ensureHerdrParentWorkspace returns the ID of the Herdr workspace rooted at
-// the repository's bare directory, creating it when no such workspace exists.
-// A parent left behind by an earlier workflow keeps its label unless it is
-// exactly the bare directory name; only that artifact is renamed to the
-// repository name.
-func (x Runtime) ensureHerdrParentWorkspace(ctx context.Context, repoName string) (string, error) {
-	barePath := filepath.Clean(x.bareRepoPath(repoName))
-
-	output, err := x.runHerdr(ctx, "worktree", "list", "--cwd", barePath)
-	if err != nil {
-		return "", err
-	}
-	parentID, err := parseHerdrWorktreeListParent(output)
-	if err != nil {
-		return "", err
-	}
-	if parentID == "" {
-		output, err := x.runHerdr(
-			ctx,
-			"workspace", "create", "--cwd", barePath,
-			"--label", repoName, "--no-focus",
-		)
-		if err != nil {
-			return "", err
-		}
-		return x.setupHerdrParentDashboard(ctx, output, repoName, barePath)
-	}
-
-	output, err = x.runHerdr(ctx, "workspace", "get", parentID)
-	if err != nil {
-		return "", err
-	}
-	label, err := parseHerdrWorkspaceLabel(output, parentID)
-	if err != nil {
-		return "", err
-	}
-	if label == repoName+bareRepoSuffix {
-		if _, err := x.runHerdr(ctx, "workspace", "rename", parentID, repoName); err != nil {
-			return "", err
-		}
-	}
-	return parentID, nil
-}
-
 // environmentValue returns the last value set for name in the runtime
 // environment, matching how the process would resolve it.
 func (x Runtime) environmentValue(name string) string {
@@ -1542,13 +1336,6 @@ func (x Runtime) ghActiveUser() (string, error) {
 		return "", fmt.Errorf("parse %s: %w", path, err)
 	}
 	return hosts[githubHost].User, nil
-}
-
-// ghAuthOK reports whether gh can talk to GitHub. The dashboard probes once
-// at setup; a missing CLI or login only drops the PR column, never the space.
-func (x Runtime) ghAuthOK(ctx context.Context) bool {
-	command := x.command(ctx, "gh", "auth", "status")
-	return command.Run() == nil
 }
 
 // ghConfigDirectory returns the directory the GitHub CLI reads its
@@ -1651,22 +1438,6 @@ func (x Runtime) githubToken() (string, error) {
 	return "", fmt.Errorf("no GitHub token for %s; set GH_TOKEN or run: gh auth login", githubHost)
 }
 
-func (x Runtime) herdrConfigFilePath() string {
-	return filepath.Join(x.xdgConfigHome(), "herdr", "config.toml")
-}
-
-func (x Runtime) herdrPluginInstallDirectory() string {
-	return filepath.Join(x.xdgConfigHome(), "herdr", "plugins", herdrPluginDirectoryName)
-}
-
-func (x Runtime) herdrWorktreePath(worktree managedWorktree) (string, error) {
-	absolutePath, err := x.absolutePath(worktree.Path)
-	if err != nil {
-		return "", fmt.Errorf("resolve worktree path for herdr: %w", err)
-	}
-	return absolutePath, nil
-}
-
 func (x Runtime) inferUniqueRepoForWorktree(worktreeName string) (string, error) {
 	repos, err := x.listRegisteredRepos()
 	if err != nil {
@@ -1748,23 +1519,6 @@ func (x Runtime) listLegacyRepos() ([]registeredRepo, error) {
 
 func (x Runtime) listRegisteredRepos() ([]registeredRepo, error) {
 	return x.discoverRegisteredRepos("")
-}
-
-func (x Runtime) listRegisteredReposForWizard() ([]registeredRepo, error) {
-	repos, err := x.listRegisteredRepos()
-	if err != nil {
-		return nil, err
-	}
-	if len(repos) == 0 {
-		return nil, errors.New("no registered repositories; run timber repo add first")
-	}
-	return repos, nil
-}
-
-func (x Runtime) listWorktreesForWizard(repos []registeredRepo) ([]managedWorktree, error) {
-	return x.collectWorktrees(repos, func(_ *Repository, worktree managedWorktree) (managedWorktree, error) {
-		return worktree, nil
-	})
 }
 
 func (x Runtime) loadConfig() (config, error) {
@@ -1932,30 +1686,6 @@ func (runtime Runtime) newGitHubClient(token string) (*github.Client, error) {
 	return client, nil
 }
 
-func (x Runtime) openHerdrSpace(ctx context.Context, worktree managedWorktree) (returnErr error) {
-	space, returnErr := x.createHerdrSpace(ctx, worktree)
-	if space.workspaceID == "" {
-		return returnErr
-	}
-	if space.alreadyOpen {
-		return space.focusWorkspace(ctx)
-	}
-
-	defer func() {
-		if returnErr != nil {
-			returnErr = errors.Join(returnErr, space.close(context.WithoutCancel(ctx)))
-		}
-	}()
-
-	if returnErr != nil {
-		return returnErr
-	}
-	if returnErr = space.configure(ctx); returnErr != nil {
-		return returnErr
-	}
-	return space.focus(ctx)
-}
-
 func (x Runtime) openRegisteredRepository(name string) (*Repository, registeredRepo, error) {
 	repo, err := x.registeredRepoByName(name)
 	if err != nil {
@@ -1966,33 +1696,6 @@ func (x Runtime) openRegisteredRepository(name string) (*Repository, registeredR
 		return nil, registeredRepo{}, err
 	}
 	return repository, repo, nil
-}
-
-func (runtime Runtime) openSelectedWorktree(
-	ctx context.Context,
-	output io.Writer,
-	selection WizardSelection,
-	reporters CreateReporters,
-) error {
-	if isNilFunc(reporters.HerdrOpened) {
-		return errors.New("tui requires a Herdr opening reporter")
-	}
-	repository, _, err := runtime.openRegisteredRepository(selection.RepoName)
-	if err != nil {
-		return err
-	}
-	worktrees, err := runtime.managedWorktreesFromRepository(repository, selection.RepoName)
-	if err != nil {
-		return err
-	}
-	worktree, err := managedWorktreeByName(worktrees, selection.WorktreeName)
-	if err != nil {
-		return err
-	}
-	if err := runtime.openHerdrSpace(ctx, worktree); err != nil {
-		return err
-	}
-	return reporters.HerdrOpened(output, worktree.Name)
 }
 
 func (x Runtime) parseQualifiedName(raw string) (qualifiedName, error) {
@@ -2061,6 +1764,14 @@ func (runtime Runtime) pullRequestTarget(input io.Reader, draft PullRequestDraft
 // recordMovedWorktreeName preserves the worktree's selector name when the
 // move leaves the standard managed layout. A worktree without an explicit
 // name keeps deriving it from the new path.
+func (x Runtime) readWorktreeTodoProgress(worktree managedWorktree) (todo.Progress, error) {
+	gitDir, err := x.worktreeGitDir(worktree.Path)
+	if err != nil {
+		return todo.Progress{}, err
+	}
+	return todo.ReadProgress(gitDir)
+}
+
 func (x Runtime) recordMovedWorktreeName(worktree managedWorktree, targetPath string) error {
 	branchName := worktree.branchName()
 	if branchName == "" || !isSame(worktree.Name, branchName) {
@@ -2233,26 +1944,19 @@ func (x Runtime) reportRenamedCurrentPath(path string) error {
 	return nil
 }
 
-// resolveBumpTarget turns the [name[@repo]] selector into the tagged commit.
-//
-// A worktree name tags that worktree's branch tip. @<repo> without a worktree
-// name tags the repository's default branch, so a release names the commit
-// that origin serves and needs no checkout at all. Without a selector the bump
-// tags the worktree that contains the current directory.
-func (runtime Runtime) resolveBumpTarget(input io.Reader, raw string) (bumpTarget, error) {
+// resolveBumpRepository accepts a repository selector or a worktree selector.
+func (runtime Runtime) resolveBumpRepository(input io.Reader, raw string) (*Repository, error) {
 	qualified, err := runtime.parseQualifiedName(raw)
 	if err != nil {
-		return bumpTarget{}, err
-	}
-	if qualified.isRepoOnly() {
-		return runtime.defaultBranchBumpTarget(qualified.Repo)
+		return nil, err
 	}
 	selection := repoSelection{runtime: runtime}
-	_, _, worktree, err := selection.resolveQualifiedWorktree(input, raw)
-	if err != nil {
-		return bumpTarget{}, err
+	if qualified.isRepoOnly() {
+		_, repository, err := selection.resolveNamed(qualified.Repo)
+		return repository, err
 	}
-	return bumpTarget{directory: worktree.Path, branch: worktree.branchName(), ref: "HEAD"}, nil
+	_, repository, _, err := selection.resolveQualifiedWorktree(input, raw)
+	return repository, err
 }
 
 func (x Runtime) resolveCreateWorktreeName(repository *Repository, repoName string, name string) (string, error) {
@@ -2297,21 +2001,6 @@ func (x Runtime) runGh(ctx context.Context, directory string, args ...string) ([
 	return nil, fmt.Errorf("gh %s: %w: %s", operation, err, message)
 }
 
-func (x Runtime) runHerdr(ctx context.Context, args ...string) ([]byte, error) {
-	command := x.command(ctx, "herdr", args...)
-	output, err := command.CombinedOutput()
-	if err == nil {
-		return output, nil
-	}
-
-	operation := strings.Join(args[:min(2, len(args))], " ")
-	message := strings.TrimSpace(string(output))
-	if message == "" {
-		return nil, fmt.Errorf("herdr %s: %w", operation, err)
-	}
-	return nil, fmt.Errorf("herdr %s: %w: %s", operation, err, message)
-}
-
 func (x Runtime) selectManagedWorktree(worktrees []managedWorktree, name string) (managedWorktree, error) {
 	if name != "" {
 		return managedWorktreeByName(worktrees, name)
@@ -2327,21 +2016,6 @@ func (x Runtime) selectManagedWorktree(worktrees []managedWorktree, name string)
 	return managedWorktreeForPath(worktrees, currentRepository.WorkTree)
 }
 
-func (x Runtime) setupHerdrParentDashboard(ctx context.Context, output []byte, repoName string, barePath string) (string, error) {
-	space, err := parseHerdrSpace(x, output, barePath, repoName)
-	if err != nil {
-		return "", err
-	}
-	if _, err := x.runHerdr(ctx, "tab", "rename", space.agentTabID, parentDashboardTabLabel); err != nil {
-		return "", err
-	}
-	dashboard := parentDashboardCommand(repoName, x.ghAuthOK(ctx))
-	if _, err := x.runHerdr(ctx, "pane", "run", space.agentPaneID, dashboard); err != nil {
-		return "", err
-	}
-	return space.workspaceID, nil
-}
-
 // todoProgressForWorktree counts the worktree's TODO.md checklist items. A
 // worktree whose checklist cannot be read reports no progress; list already
 // degrades to placeholder cells for unreadable worktree state.
@@ -2349,11 +2023,7 @@ func (x Runtime) todoProgressForWorktree(worktree managedWorktree, enabled, json
 	if isSame(enabled, false) && isSame(jsonOutput, false) {
 		return todo.Progress{}
 	}
-	gitDir, err := x.worktreeGitDir(worktree.Path)
-	if err != nil {
-		return todo.Progress{}
-	}
-	progress, err := todo.ReadProgress(gitDir)
+	progress, err := x.readWorktreeTodoProgress(worktree)
 	if err != nil {
 		return todo.Progress{}
 	}
@@ -2565,7 +2235,6 @@ func RuntimeFromProcess(ctx context.Context) (Runtime, error) {
 		ConfigHome:         cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(homeDirectory, ".config")),
 		WorktreeRoot:       cmp.Or(os.Getenv(worktreeRootEnvVarName), filepath.Join(homeDirectory, worktreesDirName)),
 		TemporaryDirectory: os.TempDir(),
-		HerdrEnvironment:   os.Getenv("HERDR_ENV") == "1",
 		CreatePathFile:     os.Getenv(createPathFileEnvVarName),
 		SwitchPathFile:     os.Getenv(switchPathFileEnvVarName),
 		RenamePathFile:     os.Getenv(repoRenamePathFileEnvVarName),

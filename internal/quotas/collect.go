@@ -32,6 +32,15 @@ type Collector struct {
 	snapshot Snapshot
 }
 
+// RecheckGoogle reads Google's usage without using the report cache.
+func (c *Collector) RecheckGoogle(ctx context.Context) (Snapshot, error) {
+	reports, fetchErr := fetchGoogle(ctx, c.source, c.client)
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{FetchedAt: c.clock().UTC(), Reports: guard(googleID, googleName, reports, fetchErr)}, nil
+}
+
 // Reports returns the last answer while it is fresh, or a new read of every service.
 // fresh asks the services again, still no more often than the minimum gap.
 func (c *Collector) Reports(ctx context.Context, fresh bool) (Snapshot, error) {

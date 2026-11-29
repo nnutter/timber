@@ -661,9 +661,8 @@ sys.stdout.write(log.decode("utf-8", "replace"))
 	sortValue := runComplete("t list --sort rec", "recency")
 	assert.Contains(t, sortValue, "t list --sort recency")
 
-	wrapperFlags := runComplete("t create --no-", "--no-cd", "--no-herdr")
+	wrapperFlags := runComplete("t create --no-", "--no-cd")
 	assert.Contains(t, wrapperFlags, "--no-cd")
-	assert.Contains(t, wrapperFlags, "--no-herdr")
 }
 
 func TestGeneratedZshWrapperAutoloadsAfterCompinit(t *testing.T) {

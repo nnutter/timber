@@ -46,10 +46,12 @@ func TestBumpFromTheCurrentWorktreeWithoutPush(t *testing.T) {
 	repository := bumpTestRepository(t)
 	worktreePath := repository.worktreePath(branchName)
 	require.NoError(t, repository.runTimber(t, "create", at(testRepoName, branchName)).err)
+	repository.commitFileInWorktree(t, branchName, "release.txt", "release\n")
 
 	result := repository.runTimberFrom(t, worktreePath, "bump", "--minor", "--no-push")
 	require.NoError(t, result.err, result.stderr)
 	assert.Equal(t, "v0.1.0\n", result.stdout)
+	assert.Equal(t, defaultBranchCommit(t, repository), bumpedTagCommit(t, repository, "v0.1.0"))
 	assert.Empty(t, strings.TrimSpace(runGitCommand(t, repository.remotePath, "tag", "--list")))
 }
 
@@ -100,7 +102,7 @@ func TestBumpRepositorySelectorTagsTheDefaultBranchFromAWorktree(t *testing.T) {
 	assert.Equal(t, defaultBranchCommit(t, repository), bumpedTagCommit(t, repository, "v1.0.0"))
 }
 
-func TestBumpRepositorySelectorFallsBackWithoutOriginHead(t *testing.T) {
+func TestBumpRepositorySelectorFindsMissingOriginHead(t *testing.T) {
 	t.Parallel()
 
 	repository := bumpTestRepository(t)
@@ -165,7 +167,7 @@ func pushCommitToOriginMain(t *testing.T, remotePath string) {
 	runGitCommand(t, clonePath, "push", "origin", "main")
 }
 
-func TestBumpRefusesAWorktreeBehindItsUpstream(t *testing.T) {
+func TestBumpTagsTheFetchedDefaultBranchFromABehindWorktree(t *testing.T) {
 	t.Parallel()
 	const branchName = "release"
 
@@ -174,6 +176,8 @@ func TestBumpRefusesAWorktreeBehindItsUpstream(t *testing.T) {
 	pushCommitToOriginMain(t, repository.remotePath)
 
 	result := repository.runTimber(t, "bump", "--patch", at(testRepoName, branchName))
-	require.ErrorContains(t, result.err, `branch "release" is 1 commit behind origin/main`)
-	assert.Empty(t, strings.TrimSpace(runGitCommand(t, repository.remotePath, "tag")))
+	require.NoError(t, result.err, result.stderr)
+	assert.Equal(t, "v0.0.1\n", result.stdout)
+	remoteCommit := strings.TrimSpace(runGitCommand(t, repository.remotePath, "rev-parse", "refs/heads/main"))
+	assert.Equal(t, remoteCommit, strings.TrimSpace(runGitCommand(t, repository.remotePath, "rev-parse", "v0.0.1^{commit}")))
 }

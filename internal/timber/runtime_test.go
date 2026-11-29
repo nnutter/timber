@@ -105,14 +105,14 @@ func TestRuntimeWorktreeGitDirHoldsWorktreeTodoFile(t *testing.T) {
 	const branchName = "feature/git-dir"
 
 	testRepository := newTestRepository(t)
-	_, _, err := testRepository.runtime.CreateManagedWorktree(t.Context(), &bytes.Buffer{}, io.Discard, "", at(testRepoName, branchName), "", false, "", false, false, testCreateReporters())
+	_, err := testRepository.runtime.CreateManagedWorktree(t.Context(), &bytes.Buffer{}, io.Discard, "", at(testRepoName, branchName), "", false, "", testCreateReporters())
 	require.NoError(t, err)
 
 	gitDir, err := testRepository.runtime.worktreeGitDir(testRepository.worktreePath(branchName))
 	require.NoError(t, err)
 	assert.True(t, filepath.IsAbs(gitDir))
 
-	resolvedGitDir, err := testRepository.runtime.ResolveTodoGitDir(&bytes.Buffer{}, []string{at(testRepoName, branchName)})
+	resolvedGitDir, err := testRepository.runtime.ResolveTodoGitDir(&bytes.Buffer{}, []string{at(testRepoName, branchName)}, true)
 	require.NoError(t, err)
 	assert.Equal(t, gitDir, resolvedGitDir)
 }

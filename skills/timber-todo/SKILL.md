@@ -13,10 +13,11 @@ Repository TODO items do not affect status counts for linked worktrees.
 
 ## Locate the TODO file
 
-Run from inside the worktree:
+Use `@<repo>` from anywhere, or run without a selector inside the worktree.
 
 ```bash
 timber todo --path                           # current worktree's repository
+timber todo @timber --path                    # registered repository
 timber todo feature/login@timber --path       # selected worktree's repository
 timber todo --worktree --path                 # current worktree
 timber todo feature/login --worktree --path   # another worktree
@@ -25,8 +26,8 @@ timber todo feature/login@timber --worktree --path
 
 This prints the absolute path of the selected TODO file.
 A missing or empty file is initialized with a pull request stack template.
-The positional selector identifies a worktree in either scope.
-Without `--worktree`, Timber uses the selected worktree's repository.
+With a worktree selector, Timber uses the worktree's repository by default.
+Both `--worktree` and `--both` require a worktree selector or a current worktree.
 Run `timber todo --both` to open both lists in the same editor invocation.
 Do not guess the path; always resolve it with `--path` first.
 

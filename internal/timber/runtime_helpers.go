@@ -114,18 +114,11 @@ func worktreeLocations(runtime Runtime, worktrees []managedWorktree) []string {
 	return locations
 }
 
-func validateCreateReporters(runtime Runtime, herdr, noHerdr bool, reporters CreateReporters) error {
+func validateCreateReporters(reporters CreateReporters) error {
 	if reporters.Created == nil {
 		return errors.New("create requires a worktree creation reporter")
 	}
-	if opensHerdr(runtime, herdr, noHerdr) && isNilFunc(reporters.HerdrOpened) {
-		return errors.New("create requires a Herdr opening reporter")
-	}
 	return nil
-}
-
-func opensHerdr(runtime Runtime, herdr, noHerdr bool) bool {
-	return herdr || (!noHerdr && isSame(runtime.HerdrEnvironment, true))
 }
 
 type createdWorktree struct {
@@ -258,20 +251,6 @@ func recordExplicitWorktreeName(runtime Runtime, worktreePath, branchName string
 		return fmt.Errorf("record worktree name: %w", err)
 	}
 	return nil
-}
-
-func openCreatedHerdr(ctx context.Context, runtime Runtime, output io.Writer, created createdWorktree, herdr, noHerdr bool, reporters CreateReporters) (string, bool, error) {
-	if !opensHerdr(runtime, herdr, noHerdr) {
-		return created.path, false, nil
-	}
-	worktree := managedWorktree{Repo: created.repo, Name: created.branch, Path: created.path}
-	if err := runtime.openHerdrSpace(ctx, worktree); err != nil {
-		return "", false, err
-	}
-	if err := reporters.HerdrOpened(output, created.branch); err != nil {
-		return "", false, err
-	}
-	return created.path, true, nil
 }
 
 func validatePruneReporters(prompt, dryRun bool, prompter WorktreePrompter, reporters PruneReporters) error {

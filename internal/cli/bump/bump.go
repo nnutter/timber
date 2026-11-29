@@ -38,7 +38,7 @@ func New(deps Dependencies) *cobra.Command {
 	var options flagOptions
 	command := &cobra.Command{
 		Use:               "bump (--major|--minor|--patch) [name[@repo]]",
-		Short:             "Bump the newest semantic version tag",
+		Short:             "Bump the newest semantic version tag on origin/HEAD",
 		Args:              cobra.MaximumNArgs(1),
 		RunE:              run(deps, &options),
 		ValidArgsFunction: deps.Complete,

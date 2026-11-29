@@ -71,7 +71,7 @@ func TestBumpTagCreatesAndPushesTheNextTag(t *testing.T) {
 	t.Parallel()
 	repository := newBumpTestRepository(t)
 	runGitCommand(t, repository.barePath, "tag", "--annotate", "v1.2.3", "--message", "v1.2.3")
-	worktreePath := createTestWorktree(t, repository.runtime, testRepoName, bumpTestBranch)
+	createTestWorktree(t, repository.runtime, testRepoName, bumpTestBranch)
 
 	result, err := repository.runtime.BumpTag(t.Context(), nil, io.Discard, TagBump{
 		Raw:  at(testRepoName, bumpTestBranch),
@@ -83,7 +83,7 @@ func TestBumpTagCreatesAndPushesTheNextTag(t *testing.T) {
 
 	assert.Equal(t, "tag", gitLine(t, repository.barePath, "cat-file", "-t", result.Tag))
 	assert.Equal(t, "v1.2.4", gitLine(t, repository.remotePath, "tag", "--list", result.Tag))
-	head := gitLine(t, worktreePath, "rev-parse", "HEAD")
+	head := gitLine(t, repository.remotePath, "rev-parse", "HEAD")
 	assert.Equal(t, head, gitLine(t, repository.barePath, "rev-parse", result.Tag+"^{commit}"))
 }
 
@@ -248,49 +248,19 @@ func TestBumpTagFetchesTagsFromOrigin(t *testing.T) {
 	assert.Equal(t, "v1.2.4", result.Tag)
 }
 
-func TestBumpTagRejectsAWorktreeBehindItsUpstream(t *testing.T) {
+func TestBumpTagRequiresOriginEvenWithoutPush(t *testing.T) {
 	t.Parallel()
 	repository := newBumpTestRepository(t)
 	createTestWorktree(t, repository.runtime, testRepoName, bumpTestBranch)
-	pushCommitToOriginMain(t, repository.remotePath)
+	runGitCommand(t, repository.barePath, "remote", "remove", "origin")
 
 	_, err := repository.runtime.BumpTag(t.Context(), nil, io.Discard, TagBump{
 		Raw:    at(testRepoName, bumpTestBranch),
 		Kind:   bump.Patch,
 		NoPush: true,
 	})
-	require.ErrorContains(t, err, `branch "release" is 1 commit behind origin/main`)
-}
-
-func TestBumpTagAcceptsAWorktreeAheadOfItsUpstream(t *testing.T) {
-	t.Parallel()
-	repository := newBumpTestRepository(t)
-	worktreePath := createTestWorktree(t, repository.runtime, testRepoName, bumpTestBranch)
-	repository.commitFileInWorktree(t, bumpTestBranch, "next.txt", "next\n")
-
-	result, err := repository.runtime.BumpTag(t.Context(), nil, io.Discard, TagBump{
-		Raw:    at(testRepoName, bumpTestBranch),
-		Kind:   bump.Patch,
-		NoPush: true,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "v0.0.1", result.Tag)
-	assert.Equal(t, gitLine(t, worktreePath, "rev-parse", "HEAD"), gitLine(t, repository.barePath, "rev-parse", result.Tag+"^{commit}"))
-}
-
-func TestBumpTagWorksWithoutARemote(t *testing.T) {
-	t.Parallel()
-	repository := newBumpTestRepository(t)
-	createTestWorktree(t, repository.runtime, testRepoName, bumpTestBranch)
-	runGitCommand(t, repository.barePath, "remote", "remove", "origin")
-
-	result, err := repository.runtime.BumpTag(t.Context(), nil, io.Discard, TagBump{
-		Raw:    at(testRepoName, bumpTestBranch),
-		Kind:   bump.Patch,
-		NoPush: true,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "v0.0.1", result.Tag)
+	require.ErrorContains(t, err, "fetch origin:")
+	assert.Empty(t, gitLine(t, repository.barePath, "tag", "--list"))
 }
 
 func TestBumpTagReportsFetchFailure(t *testing.T) {
@@ -305,17 +275,4 @@ func TestBumpTagReportsFetchFailure(t *testing.T) {
 		NoPush: true,
 	})
 	require.ErrorContains(t, err, "fetch origin:")
-}
-
-// pushCommitToOriginMain adds a commit to the remote's main branch through a
-// separate clone, as another machine would.
-func pushCommitToOriginMain(t *testing.T, remotePath string) {
-	t.Helper()
-	cloneParent := resolvedTempDir(t)
-	clonePath := filepath.Join(cloneParent, "clone")
-	runGitCommand(t, cloneParent, "clone", remotePath, clonePath)
-	require.NoError(t, os.WriteFile(filepath.Join(clonePath, "next.txt"), []byte("next\n"), 0o644))
-	runGitCommand(t, clonePath, "add", "next.txt")
-	runGitCommand(t, clonePath, "commit", "-m", "next")
-	runGitCommand(t, clonePath, "push", "origin", "main")
 }
