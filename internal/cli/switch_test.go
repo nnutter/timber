@@ -226,27 +226,6 @@ func TestSwitchCreateNoCdDoesNotReportPath(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestSwitchCreateWithHerdrDoesNotReportPath(t *testing.T) {
-	t.Parallel()
-	const branchName = "feature/switch-create-herdr"
-
-	testRepository := newTestRepository(t)
-	logPath := filepath.Join(resolvedTempDir(t), "herdr.log")
-	testRepository.runtime.HerdrExecutable = installFakeHerdrSpace(t, logPath)
-	testRepository.runtime.GhExecutable = installFakeGh(t)
-	pathFile := filepath.Join(resolvedTempDir(t), "switch-path")
-	runtime := testRepository.runtime
-	runtime.SwitchPathFile = pathFile
-
-	result := runTimberCommandWithRuntime(t, runtime, "switch", "-c", "--herdr", at(testRepoName, branchName))
-	require.NoError(t, result.err, result.stderr)
-	testRepository.assertPathPresent(t, testRepository.worktreePath(branchName))
-	assert.Contains(t, result.stderr, "opened herdr space")
-	assert.Empty(t, result.stdout)
-	_, err := os.Stat(pathFile)
-	assert.ErrorIs(t, err, os.ErrNotExist)
-}
-
 func TestSwitchCompletionQualifiesAmbiguousNamesFromInsideWorktree(t *testing.T) {
 	t.Parallel()
 	primary := newTestRepository(t)

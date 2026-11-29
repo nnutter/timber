@@ -243,7 +243,7 @@ func gitCommand(t *testing.T, directory string, args ...string) *exec.Cmd {
 }
 
 // Do not inherit Git overrides, user configuration, shell startup hooks, or
-// Timber/Herdr state from the process that runs the suite.
+// Timber state from the process that runs the suite.
 func gitTestEnv() []string {
 	path := os.Getenv("PATH")
 	for _, entry := range gittest.WithEnviron() {
@@ -295,4 +295,34 @@ func resolvedTempDir(t *testing.T) string {
 	directory, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	return directory
+}
+
+func isSame[T comparable](a, b T) bool {
+	return a == b
+}
+
+func installFakeGh(t *testing.T) string {
+	t.Helper()
+
+	binDir := resolvedTempDir(t)
+	scriptPath := filepath.Join(binDir, "gh")
+	script := `#!/bin/sh
+operation="$1 $2"
+if [ "$operation" = "auth status" ]; then
+  if [ "${FAKE_GH_AUTH_OK:-1}" = "1" ]; then
+    exit 0
+  fi
+  echo "not logged in" >&2
+  exit 1
+fi
+if [ "$operation" = "pr list" ]; then
+  printf '%s' "${FAKE_GH_PR_JSON:-[]}"
+  exit 0
+fi
+echo "unexpected gh call: $*" >&2
+exit 1
+`
+	require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o755))
+
+	return scriptPath
 }

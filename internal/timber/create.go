@@ -7,11 +7,10 @@ import (
 	"os"
 )
 
-// CreateReporters reports worktree creation, Herdr opening, and setup warnings.
+// CreateReporters reports worktree creation and setup warnings.
 // SetupWarning is optional; its errors are ignored.
 type CreateReporters struct {
 	Created      func(io.Writer, string) error
-	HerdrOpened  func(io.Writer, string) error
 	SetupPrompt  SetupPrompter
 	SetupWarning func(io.Writer, SetupKind, error) error
 }

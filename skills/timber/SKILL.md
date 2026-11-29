@@ -28,7 +28,6 @@ For detailed checklist editing, use the separate `timber-todo` skill.
   Never embed credentials.
 - `gh` authenticated to GitHub is optional for `list --pr` and automatic mise trust / hk eligibility checks.
   `timber bump --release` needs it.
-  Herdr is optional; use `--no-herdr` for headless creation.
 - `timber pr create` needs a GitHub token for `github.com`.
   It reads `GH_TOKEN`, then `GITHUB_TOKEN`, then the credential that `gh auth login` stored in the system keyring.
   Timber never reads a token from a configuration file, and never accepts one on a command line.
@@ -49,7 +48,7 @@ For detailed checklist editing, use the separate `timber-todo` skill.
   `create` and `switch` apply this setting; a `switch` that cannot apply it exits non-zero.
 - Automatic mise trust and hk installation default to disabled.
   Do not enable them without approval: they permit repository-defined code execution.
-  Already-enabled settings still apply to headless creation; `--no-herdr` does not disable them.
+  Already-enabled settings still apply to headless creation.
   Non-interactive creation does not ask setup questions.
 
 ## How to run
@@ -70,12 +69,12 @@ timber repo add owner/repo
 # Create a local repository without a remote, with one empty commit:
 timber repo init demo -b main
 
-# Create an explicitly named worktree, with no Herdr window.
-timber create feature/login@owner/repo --no-herdr
+# Create an explicitly named worktree.
+timber create feature/login@owner/repo
 # Or choose an exact checkout path (quote paths containing spaces):
-timber create feature/custom@owner/repo ../checkout --no-herdr
+timber create feature/custom@owner/repo ../checkout
 # Override the base/upstream when needed:
-timber create feature/fix@owner/repo --upstream origin/main --no-herdr
+timber create feature/fix@owner/repo --upstream origin/main
 
 # Inspect; --pr additionally requires gh and GitHub access.
 timber list @owner/repo --json
@@ -115,8 +114,7 @@ timber move feature/login@owner/repo ../login
    Use the full registered name (possibly `owner/repo`), not a guessed short alias.
    A selector is `<worktree>@<repo>`; `@<repo>` pins repository-only operations.
    Explicit qualification avoids interactive pickers and name ambiguity.
-1. Reuse an appropriate existing checkout or create the approved branch with
-   `--no-herdr`.
+1. Reuse an appropriate existing checkout or create the approved branch.
    The worktree name equals the branch for Timber-created worktrees and cannot contain `@`.
    Inspect stderr warnings as well as the exit code; setup failures can leave a successfully created checkout.
 1. Read the path printed by `create`, or the `path` in `list --json`.
@@ -164,7 +162,7 @@ timber move feature/login@owner/repo ../login
 - `move` relocates a checkout with `git worktree move`; the destination must not exist and must not sit inside the worktree.
   A Timber-managed worktree keeps its name at the new path; a manually linked worktree re-derives its name from the new path's basename.
 - The zsh wrapper `t` supplies shell integration and `cd` behavior.
-  Do not assume `timber switch` changes the agent runner's working directory, and avoid `tui` or interactive pickers in unattended sessions.
+  Do not assume `timber switch` changes the agent runner's working directory, and avoid interactive pickers in unattended sessions.
 - `todo --path` and `todo --json` create a missing TODO file inside the Git directory.
   By default the file is `TODO.md` in the common Git directory; with `--worktree`, it is `TODO.md` in the worktree's Git directory.
   In a main checkout, both scopes use the same file.

@@ -99,7 +99,7 @@ func preparePullRequestRepository(t *testing.T) (testRepository, Runtime, *fakeG
 	t.Helper()
 
 	repository := newTestRepository(t)
-	path, _, err := repository.runtime.CreateManagedWorktree(t.Context(), &bytes.Buffer{}, io.Discard, "", at(testRepoName, pullRequestBranch), "", false, "", false, false, testCreateReporters())
+	path, err := repository.runtime.CreateManagedWorktree(t.Context(), &bytes.Buffer{}, io.Discard, "", at(testRepoName, pullRequestBranch), "", false, "", testCreateReporters())
 	require.NoError(t, err)
 	assert.Equal(t, repository.worktreePath(pullRequestBranch), path)
 

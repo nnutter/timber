@@ -105,7 +105,7 @@ func TestTimberSkillWorktreeWorkflow(t *testing.T) {
 	result := repository.runTimber(t, "repo", "list")
 	require.NoError(t, result.err, result.stderr)
 	assert.Contains(t, result.stdout, testRepoName)
-	result = repository.runTimber(t, "create", selector, "--no-herdr")
+	result = repository.runTimber(t, "create", selector)
 	require.NoError(t, result.err, result.stderr)
 	assert.Contains(t, result.stdout, repository.worktreePath("feature/skill"))
 	result = repository.runTimber(t, "list", at(testRepoName, ""), "--json")

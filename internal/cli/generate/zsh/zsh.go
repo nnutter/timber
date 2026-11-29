@@ -382,7 +382,7 @@ func (x *zshCommandOptions) writeFunctionFile(target string, root *cobra.Command
     case "$1" in
     ` + commandCasePattern(root, "create") + `)
         shift
-        local no_cd=0 herdr=0 no_herdr=0 skip_next=0
+        local no_cd=0 skip_next=0
         local -a forward=()
         local arg
         for arg in "$@"; do
@@ -394,14 +394,6 @@ func (x *zshCommandOptions) writeFunctionFile(target string, root *cobra.Command
             case "$arg" in
             --no-cd)
                 no_cd=1
-                ;;
-            --herdr)
-                herdr=1
-                forward+=("$arg")
-                ;;
-            --no-herdr)
-                no_herdr=1
-                forward+=("$arg")
                 ;;
             -u|--upstream)
                 forward+=("$arg")
@@ -433,7 +425,7 @@ func (x *zshCommandOptions) writeFunctionFile(target string, root *cobra.Command
         if (( create_status != 0 )); then
             return $create_status
         fi
-        if (( no_cd || herdr || ( ${HERDR_ENV:-0} == 1 && ! no_herdr ) )); then
+        if (( no_cd )); then
             return 0
         fi
         if [[ -z "$target_dir" ]]; then

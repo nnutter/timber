@@ -285,41 +285,12 @@ Use a build containing this feature if an older binary does not recognize the fl
 
 The general skill covers repository discovery, explicitly qualified worktree creation, JSON status inspection, TODO lookup, and approval-gated cleanup.
 It requires Timber and Git on the agent runner's `PATH`; GitHub PR status also requires authenticated `gh`.
-It does not require the interactive zsh wrapper or Herdr.
+It does not require the interactive zsh wrapper.
 See the skill for configuration, side effects, and safety limitations.
 
 Agents that discover `~/.agents/skills` can load the installed `timber` skill.
 For agents with another skill directory, copy `skills/timber` into that agent's documented discovery location; the installer does not configure individual agents.
 Restart or refresh the agent's skill catalog if it caches discovery.
-
-## Herdr Plugin
-
-Install the bundled [Herdr](https://herdr.dev) plugin with:
-
-```bash
-timber herdr install
-```
-
-That command writes the plugin to `~/.config/herdr/plugins/timber` (`$XDG_CONFIG_HOME/herdr/plugins/timber` when set) and runs `herdr plugin link` on the copy.
-Copying the files is not enough on its own: Herdr only registers actions after `plugin link` or `plugin install`.
-The popup runs `timber tui --herdr --no-title` after it adds common tool paths.
-The TUI can create a new worktree or open a Herdr space for an existing one.
-Worktree spaces open grouped under a parent space for the repository; the parent runs a `Status` tab that refreshes `timber list @<repo>` (with `--pr` when `gh` is authenticated).
-The command prints a keybinding snippet to add to `~/.config/herdr/config.toml`:
-
-```toml
-[[keys.command]]
-key = "prefix+shift+s"
-type = "plugin_action"
-command = "nnutter.timber.open"
-description = "open or create Timber Space"
-
-[[keys.command]]
-key = "prefix+shift+d"
-type = "plugin_action"
-command = "nnutter.timber.delete"
-description = "delete Timber worktree"
-```
 
 ## Development
 
@@ -334,7 +305,7 @@ mise run validate
 `mise run validate` runs checks and tests without applying fixes.
 `mise run all` runs fixes, tests, and checks.
 `mise run fix` applies every configured fixer, including `go fix` and `go mod tidy`.
-`mise run test` runs the Go suite with coverage, including the plugin shell tests, and the Pi extension's Node tests.
+`mise run test` runs the Go suite with coverage and the Pi extension's Node tests.
 Zsh completion tests also need `zsh`, `python3`, and PTY support; `mise run ci-test` requires these dependencies rather than silently skipping those tests.
 `mise run check` runs the configured checks, including gitleaks, and validates skills.
 `mise run coverage` runs the tests and prints coverage.
@@ -360,9 +331,9 @@ Ensure the output directory is on `fpath` before zsh runs `compinit`, then resta
 The generated function:
 
 - routes most commands to `timber` (`t create`, `t list`, `t prune`, …)
-- after a successful `t create`, `cd`s into the new worktree unless `--no-cd`, `--herdr`, or automatic Herdr workspace creation applies
+- after a successful `t create`, `cd`s into the new worktree unless `--no-cd` is given
 - provides a shell-only `switch` that `cd`s into a worktree
-- `t switch -c` or `t switch --create` creates the worktree first, then `cd`s, unless `--no-cd` or a Herdr space is opened
+- `t switch -c` or `t switch --create` creates the worktree first, then `cd`s, unless `--no-cd` is given
 - `t switch <name>` uses that worktree if the name exists in exactly one registered repository
 - `t switch <Tab>` completes worktree names from every registered repository
 - Unique names complete without `@`
@@ -378,10 +349,6 @@ t switch feature/login@timber
 t switch feature/login          # unique name across repositories
 t switch -c feature/new@timber  # create then cd
 t switch feature/new@timber -c  # same; -c can follow the name
-t tui                           # open an existing worktree or create a new one
-t herdr install                 # install the Herdr plugin
-t herdr space                   # current worktree
-t herdr space feature/login@timber
 t create --no-cd other@timber   # create only
 t remove feature/login          # cd $HOME only if you are inside it
 t list
@@ -436,7 +403,7 @@ Worktree commands take an optional `<worktree>@<repo>` qualifier on the name arg
 `list` and `prune` use every registered repository unless `@<repo>` pins one.
 
 `create` (and `switch -c`) use the current repository when the cwd is a managed worktree of a registered repo, otherwise an interactive picker.
-`remove`, `move`, `herdr space`, and `pr create` with no name target the managed worktree that contains the cwd.
+`remove`, `move`, and `pr create` with no name target the managed worktree that contains the cwd.
 `bump` with no name targets the same worktree, and `bump @<repo>` targets the repository's default branch.
 
 In non-interactive environments commands that need a single repository fail unless `@<repo>` is set or the cwd auto-detects a managed repo.
@@ -457,11 +424,8 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `repo remove` | Unregister a bare repository once its worktrees are gone |
 | `repo rename` | Rename a repository and move its worktree directories |
 | `config` | Show settings or change them with `show`, `get`, `set`, `append`, and `remove` (`rm`); keys and values complete in the shell |
-| `create` | Create a worktree for a branch (`--no-herdr` skips the Herdr space) |
+| `create` | Create a worktree for a branch |
 | `switch` | Shell-only: `cd` into a worktree, creating it first with `-c` |
-| `tui` | Interactively open an existing worktree or create a new one |
-| `herdr install` | Install the bundled Herdr plugin |
-| `herdr space` | Open a Herdr Agent + Shell space for a worktree |
 | `list` | List worktrees with merge/dirtiness status, optional TODO.md progress (`-t`/`--todo`, implied by `--json`), and optional commit review progress (`-r`/`--review`, implied by `--json`; `--json`, `--pr`, `--sort`, `-L`/`--location` for checkout paths in the last column, `--locations-only` for one path per line) |
 | `prune` | Remove clean, merged worktrees (`--dry-run`, `--prompt`) |
 | `remove` | Remove one worktree and delete its branch (`--force` overrides safety) |
