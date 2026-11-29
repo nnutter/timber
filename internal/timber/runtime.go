@@ -130,40 +130,30 @@ func (runtime Runtime) AddRepo(source, name, alias string) (string, string, erro
 	return repoName, targetPath, nil
 }
 
-// BumpTag creates the next semantic version tag on the commit that the
-// selector names and pushes it to origin unless request.NoPush is set.
-//
-// A worktree name tags that worktree's commit. @<repo> without a worktree name
-// tags the repository's default branch, so a release names the commit that
-// origin serves and works outside a Git directory. Without a selector the bump
-// tags the worktree that contains the current directory.
-//
-// Tags belong to the repository, not to one worktree, so any worktree of a
-// repository sees and bumps the same tags.
-//
-// The fetch and the comparison with the upstream run first: a stale tag list
-// would repeat a version, and a stale checkout would tag an outdated commit.
-// A repository without a remote is not refreshed and still bumps locally.
+// BumpTag fetches origin and creates the next semantic version tag on the
+// commit at origin/HEAD. The selector identifies the repository. The tag is
+// pushed to origin unless request.NoPush is set.
 //
 // With request.Release it also creates a draft GitHub release for the new tag
 // and opens its URL in the browser unless request.NoOpen is set. A missing or
 // failing browser is a warning on output, not a failed bump.
 func (runtime Runtime) BumpTag(ctx context.Context, input io.Reader, output io.Writer, request TagBump) (BumpResult, error) {
-	target, err := runtime.resolveBumpTarget(input, request.Raw)
+	repository, err := runtime.resolveBumpRepository(input, request.Raw)
 	if err != nil {
 		return BumpResult{}, err
 	}
-	if err := refreshBeforeBump(runtime, target.directory, target.branch); err != nil {
+	commit, err := fetchBumpCommit(repository)
+	if err != nil {
 		return BumpResult{}, err
 	}
-	tag, err := createBumpedTag(runtime, target, request)
+	tag, err := createBumpedTag(runtime, repository.GitDir, commit, request)
 	if err != nil {
 		return BumpResult{}, err
 	}
 	if !request.Release {
 		return BumpResult{Tag: tag}, nil
 	}
-	url, err := createDraftRelease(ctx, runtime, target.directory, tag)
+	url, err := createDraftRelease(ctx, runtime, repository.GitDir, tag)
 	if err != nil {
 		return BumpResult{}, err
 	}
@@ -999,21 +989,6 @@ func (x Runtime) command(ctx context.Context, name string, args ...string) *exec
 
 func (x Runtime) configPath() string {
 	return filepath.Join(x.xdgConfigHome(), "timber", "config.toml")
-}
-
-// defaultBranchBumpTarget tags the default branch of a repository. The bare
-// repository is the common Git directory of every worktree, so the tag lands
-// where all of them see it.
-func (runtime Runtime) defaultBranchBumpTarget(repoName string) (bumpTarget, error) {
-	repository, repo, err := runtime.openRegisteredRepository(repoName)
-	if err != nil {
-		return bumpTarget{}, err
-	}
-	ref, err := repository.defaultBranchRef()
-	if err != nil {
-		return bumpTarget{}, fmt.Errorf("repository %q: %w", repoName, err)
-	}
-	return bumpTarget{directory: repo.BarePath, ref: string(ref)}, nil
 }
 
 // A qualified lookup walks only the target's ancestors. Use the same walk as
@@ -1969,26 +1944,19 @@ func (x Runtime) reportRenamedCurrentPath(path string) error {
 	return nil
 }
 
-// resolveBumpTarget turns the [name[@repo]] selector into the tagged commit.
-//
-// A worktree name tags that worktree's branch tip. @<repo> without a worktree
-// name tags the repository's default branch, so a release names the commit
-// that origin serves and needs no checkout at all. Without a selector the bump
-// tags the worktree that contains the current directory.
-func (runtime Runtime) resolveBumpTarget(input io.Reader, raw string) (bumpTarget, error) {
+// resolveBumpRepository accepts a repository selector or a worktree selector.
+func (runtime Runtime) resolveBumpRepository(input io.Reader, raw string) (*Repository, error) {
 	qualified, err := runtime.parseQualifiedName(raw)
 	if err != nil {
-		return bumpTarget{}, err
-	}
-	if qualified.isRepoOnly() {
-		return runtime.defaultBranchBumpTarget(qualified.Repo)
+		return nil, err
 	}
 	selection := repoSelection{runtime: runtime}
-	_, _, worktree, err := selection.resolveQualifiedWorktree(input, raw)
-	if err != nil {
-		return bumpTarget{}, err
+	if qualified.isRepoOnly() {
+		_, repository, err := selection.resolveNamed(qualified.Repo)
+		return repository, err
 	}
-	return bumpTarget{directory: worktree.Path, branch: worktree.branchName(), ref: "HEAD"}, nil
+	_, repository, _, err := selection.resolveQualifiedWorktree(input, raw)
+	return repository, err
 }
 
 func (x Runtime) resolveCreateWorktreeName(repository *Repository, repoName string, name string) (string, error) {

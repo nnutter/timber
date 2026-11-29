@@ -93,12 +93,12 @@ timber pr create feature/login@owner/repo --title "Add login" --body "Adds login
 # Merge somewhere other than the branch's upstream, or open a draft:
 timber pr create feature/login@owner/repo --title "Add login" --base develop --draft
 
-# Create the next version tag and push it to origin.
-timber bump --patch feature/login@owner/repo
-# Tag the repository's default branch, without a checkout:
+# Tag the fetched tip of origin's default branch and push the tag.
 timber bump --patch @owner/repo
-# Create a draft GitHub release for the new tag, without opening a browser:
-timber bump --minor --release --no-open feature/login@owner/repo
+# Use the repository of the current worktree.
+timber bump --patch
+# Create a draft GitHub release for the new tag, without opening a browser.
+timber bump --minor --release --no-open @owner/repo
 
 # Preview cleanup before proposing any deletion.
 timber prune @owner/repo --dry-run
@@ -129,11 +129,9 @@ timber move feature/login@owner/repo ../login
    Verify the branch and its commits first, then run `timber pr create` with an explicit selector, a `--title` that follows the repository's commit subject style, and a `--body` that explains why.
    The command never pushes: the branch must already be at the worktree's commit on GitHub, and only `github.com` remotes are supported.
    Report the printed URL.
-1. For a release tag, name the worktree that has the commit to tag.
-   `bump` tags that worktree's commit, so do not run it on an arbitrary worktree.
-   Use `@<repo>` without a worktree name to tag the repository's default branch; that form needs no checkout and works outside a Git directory.
-   The command fetches first and refuses a worktree that is behind its upstream: update the worktree, then run it again.
-   Push the branch first; a tag never replaces a branch push.
+1. For a release tag, use `@<repo>` to select the repository from any directory.
+   From a managed worktree, the selector can be omitted.
+   The command fetches from `origin` and tags `origin/HEAD`.
    Use `--no-push` only when the user wants a local tag.
    Use `--release` only when the user wants a draft release.
 1. For cleanup, inspect Git status, preserve needed commits/files/notes, and show the scoped `prune --dry-run` result before requesting approval.
@@ -172,9 +170,8 @@ timber move feature/login@owner/repo ../login
   `timber remove` requires `--force` to remove a worktree with unresolved TODO items.
   Resolve the path instead of writing a checkout-root TODO.md.
   Notes are local Git state, not committed source; preserve worktree notes before removal.
-- `bump` changes shared repository state: it creates a tag, and pushes it to `origin` unless `--no-push` is set.
-  The selector names the tagged commit: a worktree tags that worktree's branch tip, `@<repo>` tags the repository's default branch, and no selector tags the worktree that contains the cwd.
-  It fetches the tracked remote and `origin` first, and fails when the worktree is behind its upstream; never force a tag onto a stale checkout.
+- `bump` fetches branches and tags from `origin` and tags `origin/HEAD`.
+  It requires a configured `origin` and pushes the tag unless `--no-push` is set.
   Tags belong to the repository, so several worktrees see the same tag.
   The highest tag can be on another branch, so check the refs first when the answer matters.
   `--pattern` limits candidates; a pattern that matches no tag is an error.
