@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +27,7 @@ func TestScreenShowsHowOldTheReadingIs(t *testing.T) {
 		},
 	})
 
-	assert.Contains(t, ansi.Strip(opened.View()), "1m ago")
+	assert.Contains(t, ansi.Strip(opened.View().Content), "1m ago")
 }
 
 func TestScreenScrollsWithTheWheelAndADrag(t *testing.T) {
@@ -51,15 +51,15 @@ func TestScreenScrollsWithTheWheelAndADrag(t *testing.T) {
 			Reports:   []Report{{Name: "Plan", OK: true, Limits: limits}},
 		},
 	})
-	before := ansi.Strip(opened.View())
-	wheeled, _ := opened.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
-	afterWheel := ansi.Strip(wheeled.View())
+	before := ansi.Strip(opened.View().Content)
+	wheeled, _ := opened.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	afterWheel := ansi.Strip(wheeled.View().Content)
 	assert.NotEqual(t, before, afterWheel)
 	assert.Contains(t, afterWheel, "q quit")
 
-	pressed, _ := wheeled.Update(tea.MouseMsg{Y: 10, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	dragged, _ := pressed.Update(tea.MouseMsg{Y: 8, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion})
-	afterDrag := ansi.Strip(dragged.View())
+	pressed, _ := wheeled.Update(tea.MouseClickMsg{Y: 10, Button: tea.MouseLeft})
+	dragged, _ := pressed.Update(tea.MouseMotionMsg{Y: 8, Button: tea.MouseLeft})
+	afterDrag := ansi.Strip(dragged.View().Content)
 	assert.NotEqual(t, afterWheel, afterDrag)
 	assert.Contains(t, afterDrag, "q quit")
 }
@@ -70,7 +70,7 @@ func TestScreenSaysItIsReadingUntilTheFirstAnswer(t *testing.T) {
 		return Snapshot{}, nil
 	})
 
-	view := model.View()
+	view := model.View().Content
 
 	assert.Contains(t, view, "Reading usage…")
 	assert.Contains(t, view, "q quit")
@@ -82,10 +82,10 @@ func TestScreenQuitsOnTheQuitKeys(t *testing.T) {
 		return Snapshot{}, nil
 	})
 
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune{'q'}},
-		{Type: tea.KeyCtrlC},
-		{Type: tea.KeyEsc},
+	for _, key := range []tea.KeyPressMsg{
+		{Code: 'q', Text: "q"},
+		{Code: 'c', Mod: tea.ModCtrl},
+		{Code: tea.KeyEscape},
 	} {
 		_, command := model.Update(key)
 		require.NotNil(t, command)
@@ -102,7 +102,7 @@ func TestScreenShowsAFailedRead(t *testing.T) {
 
 	next, _ := model.Update(fetchedMsg{err: errors.New("offline"), at: time.Now()})
 
-	view := ansi.Strip(next.View())
+	view := ansi.Strip(next.View().Content)
 	assert.Contains(t, view, "offline")
 	assert.NotContains(t, view, "Reading usage…")
 }
@@ -116,7 +116,7 @@ func TestScreenRefreshReadsTheServicesAgain(t *testing.T) {
 	})
 	opened, _ := model.Update(fetchedMsg{at: time.Now(), snapshot: Snapshot{}})
 
-	reading, command := opened.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	reading, command := opened.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
 	require.NotNil(t, command)
 	pressed, ok := command().(fetchedMsg)
 	require.True(t, ok)
@@ -137,18 +137,18 @@ func TestScreenShowsThePollChoices(t *testing.T) {
 		return Snapshot{}, nil
 	})
 
-	assert.Contains(t, ansi.Strip(model.View()), "r refresh · 1 1m · [5 5m] · 0 10m · q quit")
+	assert.Contains(t, ansi.Strip(model.View().Content), "r refresh · 1 1m · [5 5m] · 0 10m · q quit")
 
 	one := press(t, model, '1')
-	assert.Contains(t, ansi.Strip(one.View()), "[1 1m]")
-	assert.NotContains(t, ansi.Strip(one.View()), "[5 5m]")
+	assert.Contains(t, ansi.Strip(one.View().Content), "[1 1m]")
+	assert.NotContains(t, ansi.Strip(one.View().Content), "[5 5m]")
 
 	ten := press(t, one, '0')
-	assert.Contains(t, ansi.Strip(ten.View()), "[0 10m]")
+	assert.Contains(t, ansi.Strip(ten.View().Content), "[0 10m]")
 
 	five := press(t, ten, '5')
-	assert.Contains(t, ansi.Strip(five.View()), "[5 5m]")
-	assert.NotContains(t, ansi.Strip(five.View()), "[0 10m]")
+	assert.Contains(t, ansi.Strip(five.View().Content), "[5 5m]")
+	assert.NotContains(t, ansi.Strip(five.View().Content), "[0 10m]")
 }
 
 func TestScreenReadsAgainOnTheChosenInterval(t *testing.T) {
@@ -174,7 +174,7 @@ func TestScreenReadsAgainOnTheChosenInterval(t *testing.T) {
 	pending, ok := settled.(*screen)
 	require.True(t, ok)
 	pendingID := pending.pollID
-	chosen, command := settled.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	chosen, command := settled.Update(tea.KeyPressMsg{Code: '1', Text: "1"})
 	require.NotNil(t, command)
 	next, ok := chosen.(*screen)
 	require.True(t, ok)
@@ -192,7 +192,7 @@ func TestScreenReadsAgainOnTheChosenInterval(t *testing.T) {
 
 func press(t *testing.T, model tea.Model, key rune) tea.Model {
 	t.Helper()
-	next, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+	next, _ := model.Update(tea.KeyPressMsg{Code: key, Text: string(key)})
 	return next
 }
 
@@ -216,7 +216,7 @@ func TestScreenMovesThePlanToSpendAsTheWindowRunsDown(t *testing.T) {
 		at:       now,
 		snapshot: Snapshot{FetchedAt: now, Reports: []Report{short, long}},
 	})
-	first := ansi.Strip(opened.View())
+	first := ansi.Strip(opened.View().Content)
 	longAt := strings.Index(first, "Long")
 	shortAt := strings.Index(first, "Short")
 	require.NotEqual(t, -1, longAt)
@@ -224,10 +224,37 @@ func TestScreenMovesThePlanToSpendAsTheWindowRunsDown(t *testing.T) {
 	assert.Less(t, longAt, shortAt)
 
 	later, _ := opened.Update(ageMsg(now.Add(9 * time.Minute)))
-	second := ansi.Strip(later.View())
+	second := ansi.Strip(later.View().Content)
 	longAt = strings.Index(second, "Long")
 	shortAt = strings.Index(second, "Short")
 	require.NotEqual(t, -1, longAt)
 	require.NotEqual(t, -1, shortAt)
 	assert.Less(t, shortAt, longAt)
+}
+
+func TestScreenReportsProgramResumeUntilQuit(t *testing.T) {
+	t.Parallel()
+	args := []string{"/usr/local/bin/timber", "quotas", "--tui", "--rolling"}
+
+	for _, key := range []tea.KeyPressMsg{
+		{Code: 'q', Text: "q"},
+		{Code: 'c', Mod: tea.ModCtrl},
+		{Code: tea.KeyEscape},
+	} {
+		model := newScreen(func(bool) (Snapshot, error) {
+			return Snapshot{}, nil
+		})
+		model.resume = args
+
+		view := model.View()
+		require.NotNil(t, view.ProgramResume)
+		assert.Equal(t, args, view.ProgramResume.Args)
+		assert.Empty(t, view.ProgramResume.Dir)
+
+		quitting, command := model.Update(key)
+		require.NotNil(t, command)
+		_, quit := command().(tea.QuitMsg)
+		require.True(t, quit, key.String())
+		assert.Nil(t, quitting.View().ProgramResume, key.String())
+	}
 }

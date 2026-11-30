@@ -8,7 +8,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  validation:
+  validate-check:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -18,9 +18,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install mise
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.11.11
           install_args: go
       - name: Find the Go build cache
         id: go-cache
@@ -35,15 +34,17 @@ jobs:
         run: mise install
       - name: Install Pi extension types
         run: npm ci --ignore-scripts
+      - name: Install timber
+        run: go install .
       - name: Check the commit messages
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: go run . check "$BASE_SHA..$HEAD_SHA"
+        run: timber check "$BASE_SHA..$HEAD_SHA"
       - name: Run check
         run: mise run check
-  test:
+  validate-test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -57,9 +58,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install mise
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.11.11
           install_args: go
       - name: Find the Go build cache
         id: go-cache

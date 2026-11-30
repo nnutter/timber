@@ -5,12 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
 )
 
 const (
@@ -46,7 +47,7 @@ type Reader func(context.Context, bool) (Snapshot, error)
 // chosen, and moves the clocks in between, because the plan to spend changes
 // as a window runs down. The wheel and a touch drag scroll the report; the
 // program has to ask for those events or the terminal keeps them.
-func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader, warm Warmer) error {
+func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader, warm Warmer, resumeArgs ...string) error {
 	if read == nil {
 		read = NewCollector().Reports
 	}
@@ -63,6 +64,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader, wa
 	model := newScreen(func(fresh bool) (Snapshot, error) {
 		return read(ctx, fresh)
 	})
+	model.resume = slices.Clone(resumeArgs)
 	if warm != nil {
 		model.warm = func(snapshot Snapshot) tea.Cmd {
 			done := make(chan error, 1)
@@ -70,7 +72,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader, wa
 			return func() tea.Msg { return warmedMsg{err: <-done} }
 		}
 	}
-	options := []tea.ProgramOption{tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithContext(ctx)}
+	options := []tea.ProgramOption{tea.WithContext(ctx)}
 	if input != nil {
 		options = append(options, tea.WithInput(input))
 	}
@@ -104,7 +106,9 @@ type screen struct {
 	warmErr  error
 	interval time.Duration
 	// pollID is the timer the screen is waiting on. An older timer is ignored.
-	pollID int
+	pollID   int
+	resume   []string
+	quitting bool
 }
 
 func newScreen(read func(bool) (Snapshot, error)) *screen {
@@ -113,7 +117,7 @@ func newScreen(read func(bool) (Snapshot, error)) *screen {
 		now:      time.Now().UTC(),
 		width:    screenWidth,
 		height:   screenHeight,
-		view:     viewport.New(screenWidth, contentHeight(screenHeight)),
+		view:     viewport.New(viewport.WithWidth(screenWidth), viewport.WithHeight(contentHeight(screenHeight))),
 		reading:  true,
 		interval: defaultPoll,
 	})
@@ -125,7 +129,7 @@ func (s *screen) Init() tea.Cmd {
 
 func (s *screen) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return s.onKey(message)
 	case tea.WindowSizeMsg:
 		s.resize(message)
@@ -151,13 +155,17 @@ func (s *screen) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return s, nil
 }
 
-func (s *screen) View() string {
+func (s *screen) View() tea.View {
 	s.sync()
 	var out strings.Builder
 	out.WriteString(s.view.View())
 	out.WriteString("\n")
 	out.WriteString(s.footer())
-	return out.String()
+	view := tea.NewView(out.String())
+	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
+	view.ProgramResume = s.programResume()
+	return view
 }
 
 // armPoll waits, then reads again. A newer call retires the previous wait.
@@ -210,19 +218,22 @@ func (s *screen) choosePoll(interval time.Duration) (tea.Model, tea.Cmd) {
 }
 
 func (s *screen) drag(message tea.MouseMsg) {
-	if tea.MouseEvent(message).IsWheel() {
-		return
-	}
-	if startingDrag(message) {
-		s.dragging = true
-		s.dragY = message.Y
-		return
-	}
-	if message.Action == tea.MouseActionRelease {
+	switch message := message.(type) {
+	case tea.MouseClickMsg:
+		if message.Button == tea.MouseLeft {
+			s.dragging = true
+			s.dragY = message.Y
+		}
+	case tea.MouseReleaseMsg:
 		s.dragging = false
-		return
+	case tea.MouseMotionMsg:
+		if !s.dragging {
+			return
+		}
+		delta := s.dragY - message.Y
+		s.dragY = message.Y
+		s.scrollBy(delta)
 	}
-	s.followDrag(message)
 }
 
 func (s *screen) fetch(fresh bool) tea.Cmd {
@@ -236,18 +247,6 @@ func (s *screen) fetch(fresh bool) tea.Cmd {
 	}
 }
 
-func (s *screen) followDrag(message tea.MouseMsg) {
-	if !s.dragging {
-		return
-	}
-	if message.Action != tea.MouseActionMotion {
-		return
-	}
-	delta := s.dragY - message.Y
-	s.dragY = message.Y
-	s.scrollBy(delta)
-}
-
 func (s *screen) footer() string {
 	var out strings.Builder
 	out.WriteString(mutedStyle.Render("r refresh"))
@@ -259,9 +258,10 @@ func (s *screen) footer() string {
 	return out.String()
 }
 
-func (s *screen) onKey(message tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (s *screen) onKey(message tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch message.String() {
 	case "q", "ctrl+c", "esc":
+		s.quitting = true
 		return s, tea.Quit
 	case "r":
 		return s.refresh()
@@ -288,6 +288,16 @@ func (s *screen) pollLabel(choice pollChoice) string {
 		return "[" + label + "]"
 	}
 	return mutedStyle.Render(label)
+}
+
+func (s *screen) programResume() *tea.ProgramResume {
+	if s.quitting {
+		return nil
+	}
+	if len(s.resume) == 0 {
+		return nil
+	}
+	return new(tea.ProgramResume{Args: slices.Clone(s.resume)})
 }
 
 func (s *screen) refresh() (tea.Model, tea.Cmd) {
@@ -319,8 +329,8 @@ func (s *screen) scrollBy(delta int) {
 }
 
 func (s *screen) sync() {
-	s.view.Width = max(s.width, 1)
-	s.view.Height = contentHeight(s.height)
+	s.view.SetWidth(max(s.width, 1))
+	s.view.SetHeight(contentHeight(s.height))
 	s.view.SetContent(s.body())
 }
 
@@ -341,13 +351,6 @@ func (s *screen) took(message fetchedMsg) (tea.Model, tea.Cmd) {
 	}
 	s.warming = true
 	return s, tea.Batch(poll, s.warm(message.snapshot))
-}
-
-func startingDrag(message tea.MouseMsg) bool {
-	if message.Button != tea.MouseButtonLeft {
-		return false
-	}
-	return message.Action == tea.MouseActionPress
 }
 
 func contentHeight(height int) int {

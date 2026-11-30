@@ -95,7 +95,7 @@ func TestQuotasTUINeedsATerminal(t *testing.T) {
 			require.Fail(t, "read the services")
 			return quotas.Snapshot{}, nil
 		},
-		RunTUI: func(context.Context, io.Reader, io.Writer, quotas.Reader, quotas.Warmer) error {
+		RunTUI: func(context.Context, io.Reader, io.Writer, quotas.Reader, quotas.Warmer, ...string) error {
 			require.Fail(t, "started the tui")
 			return nil
 		},
@@ -166,7 +166,7 @@ func TestQuotasJSONAndTUICannotCombine(t *testing.T) {
 			require.Fail(t, "read the services")
 			return quotas.Snapshot{}, nil
 		},
-		RunTUI: func(context.Context, io.Reader, io.Writer, quotas.Reader, quotas.Warmer) error {
+		RunTUI: func(context.Context, io.Reader, io.Writer, quotas.Reader, quotas.Warmer, ...string) error {
 			require.Fail(t, "started the tui")
 			return nil
 		},
@@ -210,7 +210,7 @@ func TestQuotasHidesOpenCodeRollingUnlessAsked(t *testing.T) {
 	command := New(Dependencies{
 		Read:        read,
 		Interactive: func(io.Reader) bool { return true },
-		RunTUI: func(_ context.Context, _ io.Reader, _ io.Writer, read quotas.Reader, _ quotas.Warmer) error {
+		RunTUI: func(_ context.Context, _ io.Reader, _ io.Writer, read quotas.Reader, _ quotas.Warmer, _ ...string) error {
 			var err error
 			refreshed, err = read(t.Context(), true)
 			return err
@@ -224,6 +224,43 @@ func TestQuotasHidesOpenCodeRollingUnlessAsked(t *testing.T) {
 	require.Len(t, refreshed.Reports, 1)
 	require.Len(t, refreshed.Reports[0].Limits, 1)
 	assert.Equal(t, "Month", refreshed.Reports[0].Limits[0].Label)
+}
+
+func TestQuotasTUIPassesResumeArgs(t *testing.T) {
+	t.Parallel()
+	type testCase struct {
+		name     string
+		args     []string
+		wantTail []string
+	}
+	for _, tc := range []testCase{
+		{name: "default", args: []string{"--tui"}, wantTail: []string{"quotas", "--tui"}},
+		{name: "rolling", args: []string{"--tui", "--rolling"}, wantTail: []string{"quotas", "--tui", "--rolling"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var gotResume []string
+			command := New(Dependencies{
+				Read:        func(context.Context, bool) (quotas.Snapshot, error) { return quotas.Snapshot{}, nil },
+				Interactive: func(io.Reader) bool { return true },
+				RunTUI: func(_ context.Context, _ io.Reader, _ io.Writer, _ quotas.Reader, _ quotas.Warmer, resume ...string) error {
+					gotResume = resume
+					return nil
+				},
+			})
+			command.SetIn(&bytes.Buffer{})
+			command.SetOut(&bytes.Buffer{})
+			command.SetErr(&bytes.Buffer{})
+			command.SetArgs(tc.args)
+
+			require.NoError(t, command.ExecuteContext(t.Context()))
+			require.GreaterOrEqual(t, len(gotResume), 1)
+			if gotResume[0] != "timber" {
+				assert.True(t, filepath.IsAbs(gotResume[0]), "program %q", gotResume[0])
+			}
+			assert.Equal(t, tc.wantTail, gotResume[1:])
+		})
+	}
 }
 
 func TestQuotasAutomaticallyWarmsAntigravityOnlyWhenStillAtZero(t *testing.T) {
