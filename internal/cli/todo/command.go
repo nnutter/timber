@@ -1,6 +1,7 @@
 package todo
 
 import (
+	"bufio"
 	"context"
 	json "encoding/json/v2"
 	"errors"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/nnutter/timber/internal/terminal"
 	tododata "github.com/nnutter/timber/internal/timber/todo"
 )
 
@@ -206,9 +208,14 @@ func resolveTodoFiles(x *todoCommandOptions, command *cobra.Command, args []stri
 			dirs = append(dirs, worktreeDir)
 		}
 	}
+	prompt := todoTemplatePrompt{
+		reader:      bufio.NewReader(command.InOrStdin()),
+		output:      command.ErrOrStderr(),
+		interactive: isInteractiveTodoEdit(x, command.InOrStdin()),
+	}
 	paths := make([]string, 0, len(dirs))
 	for _, dir := range dirs {
-		path, err := ensureTodoFile(dir)
+		path, err := ensureTodoFile(dir, prompt)
 		if err != nil {
 			return nil, err
 		}
@@ -217,14 +224,24 @@ func resolveTodoFiles(x *todoCommandOptions, command *cobra.Command, args []stri
 	return paths, nil
 }
 
+func isInteractiveTodoEdit(x *todoCommandOptions, input io.Reader) bool {
+	if x.pathOnly {
+		return false
+	}
+	if x.jsonOutput {
+		return false
+	}
+	return terminal.IsInteractive(input)
+}
+
 func differentGitDirs(left, right string) bool { return left != right }
 
-func ensureTodoFile(gitDir string) (string, error) {
+func ensureTodoFile(gitDir string, prompt todoTemplatePrompt) (string, error) {
 	todoPath := tododata.Path(gitDir)
 	if err := migrateRepoTodo(tododata.LegacyRepoPath(gitDir), todoPath); err != nil {
 		return "", fmt.Errorf("migrate repository TODO file: %w", err)
 	}
-	if err := initializeTodoFile(todoPath); err != nil {
+	if err := initializeTodoFile(todoPath, prompt); err != nil {
 		return "", fmt.Errorf("initialize TODO file: %w", err)
 	}
 	return todoPath, nil
