@@ -1,11 +1,10 @@
 # TODOs
 
-This list describes a proposed pull request stack, starting with the bottom pull request.
+Proposed pull request stack, bottom to top.
+Use `- [ ]` (open) and `- [x]` (done).
 
-- Top-level items are pull requests.
-- Nested items are commits in the parent pull request.
-- Items nested under a commit are notes or tasks for that commit.
-
-Use `- [ ]` for open items and `- [x]` for completed items.
+- `PR:` Past-tense title informing users of a new feature or change.
+- `Commit:` Present-tense subject following normal commit conventions; the final commit usually implements the feature and mirrors the PR title in present tense.
+- Unprefixed items under a PR or commit are notes or tasks.
 
 ---

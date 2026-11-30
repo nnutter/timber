@@ -143,6 +143,37 @@ func TestTodoPathPrintsPathWithoutEditor(t *testing.T) {
 	}
 }
 
+func TestTodoUpgradesRetiredTemplateAndPreservesItems(t *testing.T) {
+	t.Parallel()
+
+	const branchName = "feature/todo-upgrade"
+	testRepository := newTestRepository(t)
+	require.NoError(t, testRepository.runTimber(t, "create", at(testRepoName, branchName)).err)
+
+	worktreePath := testRepository.worktreePath(branchName)
+	todoPath := todoPathForWorktree(t, worktreePath)
+
+	const retiredTemplate = "# TODOs\n\n" +
+		"This list describes a proposed pull request stack, starting with the bottom pull request.\n\n" +
+		"- Top-level items are pull requests.\n" +
+		"- Nested items are commits in the parent pull request.\n" +
+		"- Items nested under a commit are notes or tasks for that commit.\n\n" +
+		"Use `- [ ]` for open items and `- [x]` for completed items.\n\n" +
+		"---\n"
+	const items = "\n- [ ] Keep existing item\n"
+	writeTodoFile(t, todoPath, retiredTemplate+items)
+
+	runtime := withTestEnvironment(testRepository.runtime, "EDITOR=false")
+	result := runTimberFromWithRuntime(t, runtime, worktreePath, "todo", "--worktree", "--path")
+	require.NoError(t, result.err, result.stderr)
+
+	contents, err := os.ReadFile(todoPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(contents), "`PR:`")
+	assert.Contains(t, string(contents), "`Commit:`")
+	assert.True(t, strings.HasSuffix(string(contents), items))
+}
+
 func TestTodoInstallSkillWritesEmbeddedContent(t *testing.T) {
 	t.Parallel()
 

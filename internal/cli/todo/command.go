@@ -1,8 +1,8 @@
 package todo
 
 import (
+	"bufio"
 	"context"
-	_ "embed"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -14,11 +14,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/nnutter/timber/internal/terminal"
 	tododata "github.com/nnutter/timber/internal/timber/todo"
 )
-
-//go:embed template.md
-var todoTemplate string
 
 // fallbackEditors is tried in order when EDITOR is unset.
 var fallbackEditors = []string{"nvim", "nano", "vim", "vi"}
@@ -210,9 +208,14 @@ func resolveTodoFiles(x *todoCommandOptions, command *cobra.Command, args []stri
 			dirs = append(dirs, worktreeDir)
 		}
 	}
+	prompt := todoTemplatePrompt{
+		reader:      bufio.NewReader(command.InOrStdin()),
+		output:      command.ErrOrStderr(),
+		interactive: isInteractiveTodoEdit(x, command.InOrStdin()),
+	}
 	paths := make([]string, 0, len(dirs))
 	for _, dir := range dirs {
-		path, err := ensureTodoFile(dir)
+		path, err := ensureTodoFile(dir, prompt)
 		if err != nil {
 			return nil, err
 		}
@@ -221,41 +224,27 @@ func resolveTodoFiles(x *todoCommandOptions, command *cobra.Command, args []stri
 	return paths, nil
 }
 
+func isInteractiveTodoEdit(x *todoCommandOptions, input io.Reader) bool {
+	if x.pathOnly {
+		return false
+	}
+	if x.jsonOutput {
+		return false
+	}
+	return terminal.IsInteractive(input)
+}
+
 func differentGitDirs(left, right string) bool { return left != right }
 
-func ensureTodoFile(gitDir string) (string, error) {
+func ensureTodoFile(gitDir string, prompt todoTemplatePrompt) (string, error) {
 	todoPath := tododata.Path(gitDir)
 	if err := migrateRepoTodo(tododata.LegacyRepoPath(gitDir), todoPath); err != nil {
 		return "", fmt.Errorf("migrate repository TODO file: %w", err)
 	}
-	if err := initializeTodoFile(todoPath); err != nil {
+	if err := initializeTodoFile(todoPath, prompt); err != nil {
 		return "", fmt.Errorf("initialize TODO file: %w", err)
 	}
 	return todoPath, nil
-}
-
-func initializeTodoFile(path string) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	info, err := file.Stat()
-	closeErr := file.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if info.Size() != 0 {
-		return nil
-	}
-	file, err = os.OpenFile(path, os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	_, err = file.WriteString(todoTemplate)
-	return errors.Join(err, file.Close())
 }
 
 // migrateRepoTodo preserves notes from both scopes when the main worktree
