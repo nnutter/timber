@@ -7,6 +7,7 @@ jactionlint = "latest"
 "github:securego/gosec" = "latest"
 betterleaks = "latest"
 go = "latest"
+# gohawk prebuilt binaries panic when the module uses a newer Go toolchain.
 "go:github.com/kojah/gohawk" = "latest"
 "go:golang.org/x/tools/cmd/goimports" = "latest"
 "go:golang.org/x/vuln/cmd/govulncheck" = "latest"
@@ -24,7 +25,7 @@ staticcheck = "latest"
 tombi = "latest"
 yamlfmt = "latest"
 python = "3.14"
-uv = "0.13.9"
+uv = "latest"
 
 [tasks.all]
 description = "Run fix, test, and check"
