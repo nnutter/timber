@@ -35,12 +35,14 @@ jobs:
         run: mise install
       - name: Install Pi extension types
         run: npm ci --ignore-scripts
+      - name: Install timber
+        run: go install .
       - name: Check the commit messages
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: go run . check "$BASE_SHA..$HEAD_SHA"
+        run: timber check "$BASE_SHA..$HEAD_SHA"
       - name: Run check
         run: mise run check
   test:

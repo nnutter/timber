@@ -75,8 +75,8 @@ description = "Install hk git hooks"
 run = "hk install --mise"
 
 [tasks.setup]
-description = "Install Pi extension types and hk Git hooks"
-run = ["npm ci --ignore-scripts", { task = "install" }]
+description = "Install Pi extension types, timber binary, and hk Git hooks"
+run = ["npm ci --ignore-scripts", "go install .", { task = "install" }]
 
 [tasks.test]
 description = "Run Go tests with coverage and Pi integration tests"
