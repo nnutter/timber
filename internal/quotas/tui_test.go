@@ -231,3 +231,30 @@ func TestScreenMovesThePlanToSpendAsTheWindowRunsDown(t *testing.T) {
 	require.NotEqual(t, -1, shortAt)
 	assert.Less(t, shortAt, longAt)
 }
+
+func TestScreenReportsProgramResumeUntilQuit(t *testing.T) {
+	t.Parallel()
+	args := []string{"/usr/local/bin/timber", "quotas", "--tui", "--rolling"}
+
+	for _, key := range []tea.KeyPressMsg{
+		{Code: 'q', Text: "q"},
+		{Code: 'c', Mod: tea.ModCtrl},
+		{Code: tea.KeyEscape},
+	} {
+		model := newScreen(func(bool) (Snapshot, error) {
+			return Snapshot{}, nil
+		})
+		model.resume = args
+
+		view := model.View()
+		require.NotNil(t, view.ProgramResume)
+		assert.Equal(t, args, view.ProgramResume.Args)
+		assert.Empty(t, view.ProgramResume.Dir)
+
+		quitting, command := model.Update(key)
+		require.NotNil(t, command)
+		_, quit := command().(tea.QuitMsg)
+		require.True(t, quit, key.String())
+		assert.Nil(t, quitting.View().ProgramResume, key.String())
+	}
+}

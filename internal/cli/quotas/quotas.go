@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/charmbracelet/colorprofile"
@@ -23,7 +24,7 @@ type Dependencies struct {
 	Now         func() time.Time
 	Width       func(io.Writer) int
 	Interactive func(io.Reader) bool
-	RunTUI      func(context.Context, io.Reader, io.Writer, quotas.Reader, quotas.Warmer) error
+	RunTUI      func(context.Context, io.Reader, io.Writer, quotas.Reader, quotas.Warmer, ...string) error
 }
 
 // New constructs the command that shows which subscription to use next.
@@ -90,7 +91,7 @@ func run(deps Dependencies, keep, asJSON, rolling *bool, warm quotas.Warmer) fun
 			if !deps.Interactive(command.InOrStdin()) {
 				return fmt.Errorf("quotas --tui needs a terminal")
 			}
-			return deps.RunTUI(command.Context(), command.InOrStdin(), command.OutOrStdout(), read, warm)
+			return deps.RunTUI(command.Context(), command.InOrStdin(), command.OutOrStdout(), read, warm, resumeArgs(*rolling)...)
 		}
 		snapshot, err := read(command.Context(), true)
 		if err != nil {
@@ -145,3 +146,15 @@ func terminalWidth(output io.Writer) int {
 }
 
 func narrow(width int) bool { return width < 24 }
+
+func resumeArgs(rolling bool) []string {
+	program, err := os.Executable()
+	if err != nil || !filepath.IsAbs(program) {
+		program = "timber"
+	}
+	args := []string{program, "quotas", "--tui"}
+	if rolling {
+		args = append(args, "--rolling")
+	}
+	return args
+}

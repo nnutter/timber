@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,7 +47,7 @@ type Reader func(context.Context, bool) (Snapshot, error)
 // chosen, and moves the clocks in between, because the plan to spend changes
 // as a window runs down. The wheel and a touch drag scroll the report; the
 // program has to ask for those events or the terminal keeps them.
-func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader, warm Warmer) error {
+func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader, warm Warmer, resumeArgs ...string) error {
 	if read == nil {
 		read = NewCollector().Reports
 	}
@@ -63,6 +64,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, read Reader, wa
 	model := newScreen(func(fresh bool) (Snapshot, error) {
 		return read(ctx, fresh)
 	})
+	model.resume = slices.Clone(resumeArgs)
 	if warm != nil {
 		model.warm = func(snapshot Snapshot) tea.Cmd {
 			done := make(chan error, 1)
@@ -104,7 +106,9 @@ type screen struct {
 	warmErr  error
 	interval time.Duration
 	// pollID is the timer the screen is waiting on. An older timer is ignored.
-	pollID int
+	pollID   int
+	resume   []string
+	quitting bool
 }
 
 func newScreen(read func(bool) (Snapshot, error)) *screen {
@@ -160,6 +164,7 @@ func (s *screen) View() tea.View {
 	view := tea.NewView(out.String())
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
+	view.ProgramResume = s.programResume()
 	return view
 }
 
@@ -256,6 +261,7 @@ func (s *screen) footer() string {
 func (s *screen) onKey(message tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch message.String() {
 	case "q", "ctrl+c", "esc":
+		s.quitting = true
 		return s, tea.Quit
 	case "r":
 		return s.refresh()
@@ -282,6 +288,16 @@ func (s *screen) pollLabel(choice pollChoice) string {
 		return "[" + label + "]"
 	}
 	return mutedStyle.Render(label)
+}
+
+func (s *screen) programResume() *tea.ProgramResume {
+	if s.quitting {
+		return nil
+	}
+	if len(s.resume) == 0 {
+		return nil
+	}
+	return new(tea.ProgramResume{Args: slices.Clone(s.resume)})
 }
 
 func (s *screen) refresh() (tea.Model, tea.Cmd) {
