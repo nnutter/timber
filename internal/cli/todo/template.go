@@ -21,7 +21,10 @@ var todoTemplate string
 // templates so existing files can be upgraded without preserving old template
 // text. Before editing template.md, run `sha256sum internal/cli/todo/template.md`
 // and append the digest here.
-var previousTemplateFingerprints = []string{}
+var previousTemplateFingerprints = []string{
+	// Initial PR stack template (v0.30.0).
+	"38674fe8aef630bc2e4eaa7d710410ee6f6b5030a166ac50782effffe2f90f9d",
+}
 
 type todoTemplatePrompt struct {
 	reader      *bufio.Reader
