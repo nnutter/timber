@@ -20,7 +20,7 @@ require (
 	github.com/google/go-github/v91 v91.0.0
 	github.com/hinshun/vt10x v0.0.0-20220301184237-5011da428d02
 	github.com/nnutter/commitstack v0.0.3
-	github.com/nnutter/gittest v0.0.3
+	github.com/nnutter/gittest v0.0.5
 	github.com/openai/openai-go/v3 v3.82.0
 	github.com/samber/lo v1.53.0
 	github.com/spf13/cobra v1.10.2
@@ -114,7 +114,7 @@ require (
 	github.com/ysmood/leakless v0.9.0 // indirect
 	github.com/yuin/goldmark v1.7.17 // indirect
 	github.com/yuin/goldmark-emoji v1.0.6 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20261127181632-b10a66b71b35 // indirect
 	golang.org/x/net v0.63.0 // indirect

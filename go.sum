@@ -202,8 +202,8 @@ github.com/muesli/termenv v0.16.0 h1:S5AlUN9dENB57rsbnkPyfdGuWIlkmzJjbFf0Tf5FWUc
 github.com/muesli/termenv v0.16.0/go.mod h1:ZRfOIKPFDYQoDFF4Olj7/QJbW60Ol/kL1pU3VfY/Cnk=
 github.com/nnutter/commitstack v0.0.3 h1:9K4y6ybs1RiKLrBKminVqns+mWIOrsbozGOfPBDBNAk=
 github.com/nnutter/commitstack v0.0.3/go.mod h1:qlXy3SORD9E6yyv+qlKnwaQ2zcCdsZst1BnSFE/awoc=
-github.com/nnutter/gittest v0.0.3 h1:Y7zPbiNk4YFVWtFlxVPm00eyh0zIZ8iNKs+PT8KVKRs=
-github.com/nnutter/gittest v0.0.3/go.mod h1:snvrARiJlOnF83QhPajIHAtEOF2NtRIQad/2oxPPHDE=
+github.com/nnutter/gittest v0.0.5 h1:cPHFpqqnKpmhmr33PnDoXu3pSOnuO/j2cxBgY3y5vHI=
+github.com/nnutter/gittest v0.0.5/go.mod h1:snvrARiJlOnF83QhPajIHAtEOF2NtRIQad/2oxPPHDE=
 github.com/openai/openai-go/v3 v3.82.0 h1:MIBQQt9kEfdRtiOwQy3LV4vZ+82401prZD+IoUraEw4=
 github.com/openai/openai-go/v3 v3.82.0/go.mod h1:i+lM+NFmWP+Yd+fYKEaPxUINBx+vZtRmY5gaszSfsiQ=
 github.com/pjbgf/sha1cd v0.7.0 h1:ZRNPKHj+gfkLBf0KJv/p1Hmz+7bqCT5o311YX0nq+DA=
@@ -269,8 +269,8 @@ github.com/yuin/goldmark-emoji v1.0.6/go.mod h1:ukxJDKFpdFb5x0a5HqbdlcKtebh086iJ
 github.com/zalando/go-keyring v0.2.8 h1:6sD/Ucpl7jNq10rM2pgqTs0sZ9V3qMrqfIIy5YPccHs=
 github.com/zalando/go-keyring v0.2.8/go.mod h1:tsMo+VpRq5NGyKfxoBVjCuMrG47yj8cmakZDO5QGii0=
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
-go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
-go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
+go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
+go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/crypto v0.59.0 h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c=
 golang.org/x/crypto v0.59.0/go.mod h1:veDyUwATGs3c+vN3VfTbzViMGXeTBk3WyhBOkn+F/4U=
 golang.org/x/exp v0.0.0-20261127181632-b10a66b71b35 h1:j8CqvuYlRup+Dk+VlMISYCW+avD6MO/bgG1TRVPc45M=
