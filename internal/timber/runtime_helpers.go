@@ -98,7 +98,13 @@ func renderWorktreeList(runtime Runtime, stdout io.Writer, worktrees []managedWo
 		if renderers.JSON == nil {
 			return errors.New("list JSON renderer is not configured")
 		}
-		return renderers.JSON(stdout, worktreesToListJSON(worktrees))
+		return renderers.JSON(stdout, worktreesToListJSON(worktrees, options.Batches))
+	}
+	if options.Batches {
+		if renderers.Batches == nil {
+			return errors.New("list batches renderer is not configured")
+		}
+		return renderers.Batches(stdout, runtime.worktreesToListTable(worktrees, options.Location), options.PullRequests, options.Todo, options.Review, options.Location)
 	}
 	if renderers.Table == nil {
 		return errors.New("list table renderer is not configured")

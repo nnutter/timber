@@ -38,3 +38,36 @@ func WorktreeTargets(raw string, repos []string) (string, []string, error) {
 	}
 	return name, targets, nil
 }
+
+func batchNames(worktrees []managedWorktree) map[string]bool {
+	firstRepo := make(map[string]string)
+	batches := make(map[string]bool)
+	for _, worktree := range worktrees {
+		if first, ok := firstRepo[worktree.Name]; ok {
+			if first != worktree.Repo {
+				batches[worktree.Name] = true
+			}
+			continue
+		}
+		firstRepo[worktree.Name] = worktree.Repo
+	}
+	return batches
+}
+
+func filterBatches(worktrees []managedWorktree, repo string) []managedWorktree {
+	batches := batchNames(worktrees)
+	namesInRepo := make(map[string]bool)
+	if repo != "" {
+		for _, worktree := range worktrees {
+			if worktree.Repo == repo {
+				namesInRepo[worktree.Name] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(worktrees, func(worktree managedWorktree) bool {
+		if repo != "" {
+			return !batches[worktree.Name] || isSame(namesInRepo[worktree.Name], false)
+		}
+		return !batches[worktree.Name]
+	})
+}

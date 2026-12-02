@@ -428,12 +428,16 @@ func (runtime Runtime) ListWorktrees(ctx context.Context, stdout io.Writer, opti
 	}
 
 	selection := repoSelection{runtime: runtime}
+	var repoFilter string
 	if options.RepoArg != "" {
 		repo, err := runtime.parseRepoOnlyArg(options.RepoArg)
 		if err != nil {
 			return err
 		}
-		selection.RepoName = repo
+		repoFilter = repo
+		if !options.Batches {
+			selection.RepoName = repo
+		}
 	}
 
 	repos, err := selection.reposToConsider()
@@ -443,6 +447,9 @@ func (runtime Runtime) ListWorktrees(ctx context.Context, stdout io.Writer, opti
 	worktrees, err := collectListedWorktrees(runtime, repos, listWorktreeEnricher(runtime, sortBy, options))
 	if err != nil {
 		return err
+	}
+	if options.Batches {
+		worktrees = filterBatches(worktrees, repoFilter)
 	}
 	sortBy.sort(worktrees)
 	if !options.LocationsOnly {

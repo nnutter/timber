@@ -13,12 +13,14 @@ type ListOptions struct {
 	Location      bool
 	LocationsOnly bool
 	JSON          bool
+	Batches       bool
 	SortMode      string
 }
 
 // ListRenderers provides the output functions used by ListWorktrees.
 type ListRenderers struct {
 	Table     func(io.Writer, []ListWorktreeView, bool, bool, bool, bool) error
+	Batches   func(io.Writer, []ListWorktreeView, bool, bool, bool, bool) error
 	JSON      func(io.Writer, []ListJSONWorktree) error
 	Locations func(io.Writer, []string) error
 }

@@ -11,6 +11,33 @@ import (
 
 // ReportTable writes the list table to stdout.
 func ReportTable(stdout io.Writer, worktrees []timber.ListWorktreeView, pullRequests, todo, review, location bool) error {
+	return reportWorktrees(stdout, worktrees, pullRequests, todo, review, location, true)
+}
+
+// ReportBatches prints a table per batch in the order of the first member.
+func ReportBatches(stdout io.Writer, worktrees []timber.ListWorktreeView, pullRequests, todo, review, location bool) error {
+	var names []string
+	groups := make(map[string][]timber.ListWorktreeView)
+	for _, worktree := range worktrees {
+		if _, found := groups[worktree.Name]; !found {
+			names = append(names, worktree.Name)
+		}
+		groups[worktree.Name] = append(groups[worktree.Name], worktree)
+	}
+	for i, name := range names {
+		if i > 0 {
+			if _, err := fmt.Fprintln(stdout); err != nil {
+				return err
+			}
+		}
+		if err := reportWorktrees(stdout, groups[name], pullRequests, todo, review, location, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func reportWorktrees(stdout io.Writer, worktrees []timber.ListWorktreeView, pullRequests, todo, review, location, pairRows bool) error {
 	headers := []string{"Name", "Repo", "Status"}
 	if todo {
 		headers = append(headers, "Todo")
@@ -26,7 +53,7 @@ func ReportTable(stdout io.Writer, worktrees []timber.ListWorktreeView, pullRequ
 		headers = append(headers, "Location")
 	}
 	statusFormatter := newListStatusFormatter(worktrees)
-	rows := groupListTableRows(worktrees, statusFormatter, pullRequests, todo, review, location)
+	rows := groupListTableRows(worktrees, statusFormatter, pullRequests, todo, review, location, pairRows)
 	return reportTable(stdout, headers, rows)
 }
 
@@ -54,7 +81,7 @@ func dottedListRowRules(tableOutput string) string {
 	return strings.Join(lines, "\n")
 }
 
-func groupListTableRows(worktrees []timber.ListWorktreeView, statusFormatter listStatusFormatter, showPullRequests, showTodo, showReview, showLocation bool) [][]string {
+func groupListTableRows(worktrees []timber.ListWorktreeView, statusFormatter listStatusFormatter, showPullRequests, showTodo, showReview, showLocation, pairRows bool) [][]string {
 	rows := make([][]string, 0, (len(worktrees)+1)/2)
 	for index, worktree := range worktrees {
 		row := []string{worktree.Name, worktree.Repo, statusFormatter.format(worktree)}
@@ -71,7 +98,7 @@ func groupListTableRows(worktrees []timber.ListWorktreeView, statusFormatter lis
 		if showLocation {
 			row = append(row, worktree.DisplayPath)
 		}
-		if index%2 == 0 {
+		if !pairRows || isSame(index%2, 0) {
 			rows = append(rows, row)
 			continue
 		}

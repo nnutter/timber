@@ -99,6 +99,7 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 			List: func(ctx context.Context, stdout io.Writer, options timber.ListOptions) error {
 				return runtime.ListWorktrees(ctx, stdout, options, timber.ListRenderers{
 					Table:     clilist.ReportTable,
+					Batches:   clilist.ReportBatches,
 					JSON:      clilist.ReportJSON,
 					Locations: clilist.ReportLocations,
 				})
