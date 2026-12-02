@@ -15,6 +15,7 @@ import (
 	cliComplete "github.com/nnutter/timber/internal/cli/complete"
 	cliconfig "github.com/nnutter/timber/internal/cli/config"
 	clicreate "github.com/nnutter/timber/internal/cli/create"
+	cliforeach "github.com/nnutter/timber/internal/cli/foreach"
 	"github.com/nnutter/timber/internal/cli/generate"
 	cligit "github.com/nnutter/timber/internal/cli/git"
 	clihooks "github.com/nnutter/timber/internal/cli/hooks"
@@ -95,6 +96,11 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		cliconfig.New(runtime),
 		clicreate.New(createDeps),
 		clicreate.NewBatch(createDeps),
+		cliforeach.New(cliforeach.Dependencies{
+			Runtime:  runtime,
+			Complete: cliComplete.BatchNames(runtime),
+		}),
+		cliforeach.NewWorker(),
 		clilist.New(clilist.Dependencies{
 			List: func(ctx context.Context, stdout io.Writer, options timber.ListOptions) error {
 				return runtime.ListWorktrees(ctx, stdout, options, timber.ListRenderers{

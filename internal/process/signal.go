@@ -15,6 +15,16 @@ type interruption struct{ signal os.Signal }
 
 func (x interruption) Error() string { return x.signal.String() }
 
+// InterruptSignal returns the OS signal that canceled an InterruptContext.
+func InterruptSignal(ctx context.Context) (syscall.Signal, bool) {
+	cause, ok := errors.AsType[interruption](context.Cause(ctx))
+	if !ok {
+		return 0, false
+	}
+	signal, ok := cause.signal.(syscall.Signal)
+	return signal, ok
+}
+
 // InterruptContext cancels on the first shutdown signal, preserving which
 // signal arrived so a running Git command can receive the same one.
 func InterruptContext(parent context.Context) (context.Context, func()) {
@@ -45,8 +55,8 @@ func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd.WaitDelay = 2 * time.Second
 	kill := cmd.Cancel
 	cmd.Cancel = func() error {
-		if cause, ok := errors.AsType[interruption](context.Cause(ctx)); ok {
-			return cmd.Process.Signal(cause.signal)
+		if sig, ok := InterruptSignal(ctx); ok {
+			return cmd.Process.Signal(sig)
 		}
 		return kill()
 	}

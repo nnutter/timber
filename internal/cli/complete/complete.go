@@ -26,6 +26,19 @@ func withError(names []string, err error) ([]string, cobra.ShellCompDirective) {
 	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
+// BatchNames completes names that exist in multiple repositories.
+func BatchNames(queries interface {
+	QueryBatchNames(string) ([]string, error)
+},
+) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return func(_ *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
+		if len(args) != 0 {
+			return nil, cobra.ShellCompDirectiveDefault
+		}
+		return withError(queries.QueryBatchNames(prefix))
+	}
+}
+
 // QualifiedWorktreeNames completes worktree names and qualified
 // worktree@repo selectors.
 func QualifiedWorktreeNames(queries Queries) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
