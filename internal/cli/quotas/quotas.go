@@ -68,9 +68,10 @@ once, for another program to draw. It cannot be combined with --tui.
 --rolling includes OpenCode Go's 5-hour window, which the report
 otherwise leaves out.
 
-In --tui mode, if Google AI's 5-hour usage is 0%, Timber waits up to
-5 minutes at random and checks again. If the same window still shows
-0% used, Timber sends "are you there?" to Antigravity.`,
+In --tui mode, if Google AI's or ChatGPT's 5-hour usage is 0%, Timber
+waits up to 5 minutes at random and checks again. If the same window
+still shows 0% used, Timber sends "are you there?" to Antigravity or
+Codex.`,
 		Args: cobra.NoArgs,
 		RunE: run(deps, &keep, &asJSON, &rolling, quotas.NewWarmer(recheck)),
 	}
