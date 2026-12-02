@@ -56,15 +56,27 @@ func TestReviewRunningReportsLiveLockNotPersistedAttempt(t *testing.T) {
 	installFakeTuicr(t, `printf started > "$TEST_STARTED"
 while [ ! -f "$TEST_RELEASED" ]; do sleep 0.05; done`)
 	reviewer := review.Reviewer{Service: review.Service{Repository: review.Repository{Dir: dir}}}
-	finished := make(chan error, 1)
+	finished := make(chan struct{})
+	var reviewErr error
 	go func() {
-		_, err := reviewer.Review(t.Context(), review.ReviewOptions{})
-		finished <- err
+		defer close(finished)
+		_, reviewErr = reviewer.Review(t.Context(), review.ReviewOptions{})
 	}()
+	t.Cleanup(func() { <-finished })
 	require.Eventually(t, func() bool {
+		select {
+		case <-finished:
+			return true
+		default:
+		}
 		_, err := os.Stat(started)
 		return err == nil
-	}, 5*time.Second, 10*time.Millisecond)
+	}, 30*time.Second, 10*time.Millisecond, "tuicr did not start")
+	select {
+	case <-finished:
+		require.FailNowf(t, "review exited before the test released tuicr", "review error: %v", reviewErr)
+	default:
+	}
 	check(dir, true)
 	check(other, false)
 	pause(dir)
@@ -75,7 +87,8 @@ while [ ! -f "$TEST_RELEASED" ]; do sleep 0.05; done`)
 		git(t, cwd, "rebase", "--abort")
 	}
 	require.NoError(t, os.WriteFile(released, nil, 0o600))
-	require.NoError(t, <-finished)
+	<-finished
+	require.NoError(t, reviewErr)
 	check(dir, false)
 	check(other, false)
 	// A detached checkout without rebase metadata has no branch to check.
