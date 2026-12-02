@@ -16,8 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/nnutter/timber/internal/cli/root"
+	"github.com/nnutter/timber/internal/testenv"
 	"github.com/nnutter/timber/internal/timber"
 )
+
+func TestMain(m *testing.M) { testenv.Run(m) }
 
 // These fixtures use the production command tree. They do not depend on
 // application internals or a second implementation of command assembly.
