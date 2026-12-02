@@ -263,6 +263,44 @@ func TestQuotasTUIPassesResumeArgs(t *testing.T) {
 	}
 }
 
+func TestQuotasDoesNotWarmOutsideTUI(t *testing.T) {
+	type testCase struct {
+		name string
+		args []string
+	}
+	for _, tc := range []testCase{
+		{name: "default"},
+		{name: "json", args: []string{"--json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			agent := filepath.Join(dir, "antigravity")
+			const script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.args\"\n"
+			require.NoError(t, os.WriteFile(agent, []byte(script), 0o700))
+			var calls int
+			command := New(Dependencies{
+				Read: func(context.Context, bool) (quotas.Snapshot, error) {
+					calls++
+					return quotas.Snapshot{Reports: []quotas.Report{
+						{ID: "google-ai-gemini-models", OK: true, Limits: []quotas.Limit{
+							{Label: "5 hours", Window: 5 * time.Hour},
+						}},
+					}}, nil
+				},
+			})
+			command.SetIn(&bytes.Buffer{})
+			command.SetOut(&bytes.Buffer{})
+			command.SetErr(&bytes.Buffer{})
+			command.SetArgs(tc.args)
+
+			require.NoError(t, command.ExecuteContext(t.Context()))
+			assert.Equal(t, 1, calls)
+			assert.NoFileExists(t, agent+".args")
+		})
+	}
+}
+
 func TestQuotasAutomaticallyWarmsAntigravityOnlyWhenStillAtZero(t *testing.T) {
 	type usage struct {
 		percent float64
@@ -299,30 +337,40 @@ func TestQuotasAutomaticallyWarmsAntigravityOnlyWhenStillAtZero(t *testing.T) {
 			const script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.args\"\n"
 			require.NoError(t, os.WriteFile(agent, []byte(script), 0o700))
 			synctest.Test(t, func(t *testing.T) {
-				var stdout bytes.Buffer
 				var calls int
 				started := time.Now()
 				reports := append([]usage{tc.initial}, tc.recheck...)
-				command := New(Dependencies{Read: func(_ context.Context, fresh bool) (quotas.Snapshot, error) {
-					require.True(t, fresh)
-					require.Less(t, calls, len(reports))
-					if calls > 0 {
-						assert.NotEmpty(t, stdout.String())
-						assert.LessOrEqual(t, time.Since(started), 5*time.Minute)
-					}
-					current := reports[calls]
-					calls++
-					return quotas.Snapshot{Reports: []quotas.Report{
-						{ID: "openai-codex", OK: true, Limits: []quotas.Limit{
-							{Label: "5 hours", Window: 5 * time.Hour},
-						}},
-						{ID: current.id, OK: true, Limits: []quotas.Limit{
-							{Label: "5 hours", Window: 5 * time.Hour, Percent: current.percent},
-						}},
-					}}, nil
-				}})
-				command.SetOut(&stdout)
-				command.SetArgs([]string{"--json"})
+				command := New(Dependencies{
+					Interactive: func(io.Reader) bool { return true },
+					Read: func(_ context.Context, fresh bool) (quotas.Snapshot, error) {
+						require.True(t, fresh)
+						require.Less(t, calls, len(reports))
+						if calls > 0 {
+							assert.LessOrEqual(t, time.Since(started), 5*time.Minute)
+						}
+						current := reports[calls]
+						calls++
+						return quotas.Snapshot{Reports: []quotas.Report{
+							{ID: "openai-codex", OK: true, Limits: []quotas.Limit{
+								{Label: "5 hours", Window: 5 * time.Hour},
+							}},
+							{ID: current.id, OK: true, Limits: []quotas.Limit{
+								{Label: "5 hours", Window: 5 * time.Hour, Percent: current.percent},
+							}},
+						}}, nil
+					},
+					RunTUI: func(ctx context.Context, _ io.Reader, _ io.Writer, read quotas.Reader, warm quotas.Warmer, _ ...string) error {
+						snapshot, err := read(ctx, true)
+						if err != nil {
+							return err
+						}
+						return warm(ctx, snapshot)
+					},
+				})
+				command.SetIn(&bytes.Buffer{})
+				command.SetOut(&bytes.Buffer{})
+				command.SetErr(&bytes.Buffer{})
+				command.SetArgs([]string{"--tui"})
 				require.NoError(t, command.ExecuteContext(t.Context()))
 				assert.Equal(t, len(reports), calls)
 			})
