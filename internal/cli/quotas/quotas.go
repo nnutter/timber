@@ -29,13 +29,13 @@ type Dependencies struct {
 
 // New constructs the command that shows which subscription to use next.
 func New(deps Dependencies) *cobra.Command {
-	recheck := func(ctx context.Context) (quotas.Snapshot, error) {
+	recheck := func(ctx context.Context, _ ...string) (quotas.Snapshot, error) {
 		return deps.Read(ctx, true)
 	}
 	if deps.Read == nil {
 		collector := quotas.NewCollector()
 		deps.Read = collector.Reports
-		recheck = collector.RecheckGoogle
+		recheck = collector.Recheck
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
@@ -68,9 +68,10 @@ once, for another program to draw. It cannot be combined with --tui.
 --rolling includes OpenCode Go's 5-hour window, which the report
 otherwise leaves out.
 
-If Google AI's 5-hour usage is 0%, Timber waits up to 5 minutes at
-random and checks again. If the same window still shows 0% used,
-Timber sends "are you there?" to Antigravity.`,
+In --tui mode, if Google AI's or ChatGPT's 5-hour usage is 0%, Timber
+waits up to 5 minutes at random and checks again. If the same window
+still shows 0% used, Timber sends "are you there?" to Antigravity or
+Codex.`,
 		Args: cobra.NoArgs,
 		RunE: run(deps, &keep, &asJSON, &rolling, quotas.NewWarmer(recheck)),
 	}
@@ -97,10 +98,7 @@ func run(deps Dependencies, keep, asJSON, rolling *bool, warm quotas.Warmer) fun
 		if err != nil {
 			return err
 		}
-		if err := printSnapshot(command, deps, snapshot, *asJSON); err != nil {
-			return err
-		}
-		return warm(command.Context(), snapshot)
+		return printSnapshot(command, deps, snapshot, *asJSON)
 	}
 }
 

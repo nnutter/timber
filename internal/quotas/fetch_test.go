@@ -249,7 +249,6 @@ func TestMiniMaxPutsTextFirstAndSkipsAnEmptyWeek(t *testing.T) {
 }
 
 func TestCodexReadsThePlanFromItsCLI(t *testing.T) {
-	t.Parallel()
 	script := writeScript(t, `#!/bin/sh
 while IFS= read -r line; do
   case "$line" in
@@ -267,7 +266,6 @@ done
 }
 
 func TestMuseReadsTheCLIUsage(t *testing.T) {
-	t.Parallel()
 	script := writeScript(t, `#!/bin/sh
 printf '%s\n' '{"allowance":{"usedPercent":36,"windowDurationMins":300,"resetsAtMs":1700000000000,"tier":"pro"}}'
 `)
@@ -278,7 +276,6 @@ printf '%s\n' '{"allowance":{"usedPercent":36,"windowDurationMins":300,"resetsAt
 }
 
 func TestGoogleReadsQuotaGroupsIntoSeparateReports(t *testing.T) {
-	t.Parallel()
 	now := time.Date(2026, 11, 19, 16, 0, 0, 0, time.UTC)
 	script := writeScript(t, `#!/bin/sh
 if [ "$1" != "-p" ] || [ "$2" != "/usage" ] || [ "$3" != "--output-format" ] || [ "$4" != "json" ]; then
@@ -365,7 +362,6 @@ EOF
 }
 
 func TestGoogleCancelsAuthPromptAsMissing(t *testing.T) {
-	t.Parallel()
 	script := writeScript(t, `#!/bin/sh
 echo "Authentication required. Please visit the URL to log in:" >&2
 sleep 30
@@ -378,7 +374,6 @@ sleep 30
 }
 
 func TestGoogleHandlesCLIExitAndErrors(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name        string
 		script      string
@@ -405,7 +400,6 @@ func TestGoogleHandlesCLIExitAndErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			script := writeScript(t, tc.script)
 			_, err := fetchGoogle(t.Context(), envSource(map[string]string{"QUOTAS_AGY_COMMAND": script}), nil)
 			if tc.wantMissing {
@@ -490,6 +484,9 @@ func (h hostRewrite) RoundTrip(request *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(clone)
 }
 
+// writeScript writes an executable helper script. Callers must not use
+// t.Parallel because concurrent forks in other tests can inherit the open
+// write descriptor and trigger ETXTBSY when executing the script on Linux.
 func writeScript(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tool")

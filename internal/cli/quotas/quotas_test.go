@@ -263,34 +263,14 @@ func TestQuotasTUIPassesResumeArgs(t *testing.T) {
 	}
 }
 
-func TestQuotasAutomaticallyWarmsAntigravityOnlyWhenStillAtZero(t *testing.T) {
-	type usage struct {
-		percent float64
-		id      string
-	}
+func TestQuotasDoesNotWarmOutsideTUI(t *testing.T) {
 	type testCase struct {
-		name    string
-		initial usage
-		recheck []usage
-		want    string
+		name string
+		args []string
 	}
-	unused := usage{id: "google-ai-gemini-models"}
 	for _, tc := range []testCase{
-		{
-			name: "Google AI window still unused", initial: unused,
-			recheck: []usage{unused}, want: "--prompt\nare you there?\n",
-		},
-		{
-			name: "Google AI window used during wait", initial: unused,
-			recheck: []usage{{percent: 1, id: unused.id}},
-		},
-		{
-			name: "original Google AI window missing", initial: unused,
-			recheck: []usage{{id: "google-ai-another-group"}},
-		},
-		{
-			name: "only Codex window unused", initial: usage{percent: 1, id: unused.id},
-		},
+		{name: "default"},
+		{name: "json", args: []string{"--json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -298,44 +278,150 @@ func TestQuotasAutomaticallyWarmsAntigravityOnlyWhenStillAtZero(t *testing.T) {
 			agent := filepath.Join(dir, "antigravity")
 			const script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.args\"\n"
 			require.NoError(t, os.WriteFile(agent, []byte(script), 0o700))
-			synctest.Test(t, func(t *testing.T) {
-				var stdout bytes.Buffer
-				var calls int
-				started := time.Now()
-				reports := append([]usage{tc.initial}, tc.recheck...)
-				command := New(Dependencies{Read: func(_ context.Context, fresh bool) (quotas.Snapshot, error) {
-					require.True(t, fresh)
-					require.Less(t, calls, len(reports))
-					if calls > 0 {
-						assert.NotEmpty(t, stdout.String())
-						assert.LessOrEqual(t, time.Since(started), 5*time.Minute)
-					}
-					current := reports[calls]
+			var calls int
+			command := New(Dependencies{
+				Read: func(context.Context, bool) (quotas.Snapshot, error) {
 					calls++
 					return quotas.Snapshot{Reports: []quotas.Report{
-						{ID: "openai-codex", OK: true, Limits: []quotas.Limit{
+						{ID: "google-ai-gemini-models", OK: true, Limits: []quotas.Limit{
 							{Label: "5 hours", Window: 5 * time.Hour},
 						}},
-						{ID: current.id, OK: true, Limits: []quotas.Limit{
-							{Label: "5 hours", Window: 5 * time.Hour, Percent: current.percent},
-						}},
 					}}, nil
-				}})
-				command.SetOut(&stdout)
-				command.SetArgs([]string{"--json"})
-				require.NoError(t, command.ExecuteContext(t.Context()))
-				assert.Equal(t, len(reports), calls)
+				},
 			})
-			path := agent + ".args"
-			if tc.want == "" {
-				assert.NoFileExists(t, path)
-				return
-			}
-			got, err := os.ReadFile(path)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, string(got))
+			command.SetIn(&bytes.Buffer{})
+			command.SetOut(&bytes.Buffer{})
+			command.SetErr(&bytes.Buffer{})
+			command.SetArgs(tc.args)
+
+			require.NoError(t, command.ExecuteContext(t.Context()))
+			assert.Equal(t, 1, calls)
+			assert.NoFileExists(t, agent+".args")
 		})
 	}
+}
+
+func TestQuotasAutomaticallyWarmsOnlyWhenStillAtZero(t *testing.T) {
+	type step struct {
+		googleID      string
+		googlePercent float64
+		codexLimits   []quotas.Limit
+	}
+	type testCase struct {
+		name            string
+		initial         step
+		recheck         []step
+		wantAntigravity string
+		wantCodex       string
+	}
+	googleGroup := "google-ai-gemini-models"
+	usedCodex := []quotas.Limit{{Label: "5 hours", Window: 5 * time.Hour, Percent: 1}}
+	unusedCodex := []quotas.Limit{{Label: "5 hours", Window: 5 * time.Hour}}
+	for _, tc := range []testCase{
+		{
+			name:            "Google AI window still unused",
+			initial:         step{googleID: googleGroup, codexLimits: usedCodex},
+			recheck:         []step{{googleID: googleGroup, codexLimits: usedCodex}},
+			wantAntigravity: "--prompt\nare you there?\n",
+		},
+		{
+			name:    "Google AI window used during wait",
+			initial: step{googleID: googleGroup, codexLimits: usedCodex},
+			recheck: []step{{googleID: googleGroup, googlePercent: 1, codexLimits: usedCodex}},
+		},
+		{
+			name:    "original Google AI window missing",
+			initial: step{googleID: googleGroup, codexLimits: usedCodex},
+			recheck: []step{{googleID: "google-ai-another-group", codexLimits: usedCodex}},
+		},
+		{
+			name:      "Codex window still unused",
+			initial:   step{googleID: googleGroup, googlePercent: 1, codexLimits: unusedCodex},
+			recheck:   []step{{googleID: googleGroup, googlePercent: 1, codexLimits: unusedCodex}},
+			wantCodex: "exec\n--ephemeral\n--skip-git-repo-check\nare you there?\n",
+		},
+		{
+			name:    "Codex window used during wait",
+			initial: step{googleID: googleGroup, googlePercent: 1, codexLimits: unusedCodex},
+			recheck: []step{{googleID: googleGroup, googlePercent: 1, codexLimits: usedCodex}},
+		},
+		{
+			name: "only prefixed Codex model window unused",
+			initial: step{
+				googleID: googleGroup, googlePercent: 1,
+				codexLimits: []quotas.Limit{
+					{Label: "5 hours", Window: 5 * time.Hour, Percent: 1},
+					{Label: "GPT-5.3-Codex-Spark, 5 hours", Window: 5 * time.Hour},
+				},
+			},
+		},
+		{
+			name:            "Google AI and Codex windows both still unused",
+			initial:         step{googleID: googleGroup, codexLimits: unusedCodex},
+			recheck:         []step{{googleID: googleGroup, codexLimits: unusedCodex}},
+			wantAntigravity: "--prompt\nare you there?\n",
+			wantCodex:       "exec\n--ephemeral\n--skip-git-repo-check\nare you there?\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			const script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.args\"\n"
+			antigravity := filepath.Join(dir, "antigravity")
+			codex := filepath.Join(dir, "codex")
+			require.NoError(t, os.WriteFile(antigravity, []byte(script), 0o700))
+			require.NoError(t, os.WriteFile(codex, []byte(script), 0o700))
+			synctest.Test(t, func(t *testing.T) {
+				var calls int
+				started := time.Now()
+				steps := append([]step{tc.initial}, tc.recheck...)
+				command := New(Dependencies{
+					Interactive: func(io.Reader) bool { return true },
+					Read: func(_ context.Context, fresh bool) (quotas.Snapshot, error) {
+						require.True(t, fresh)
+						require.Less(t, calls, len(steps))
+						if calls > 0 {
+							assert.LessOrEqual(t, time.Since(started), 5*time.Minute)
+						}
+						current := steps[calls]
+						calls++
+						return quotas.Snapshot{Reports: []quotas.Report{
+							{ID: "openai-codex", OK: true, Limits: current.codexLimits},
+							{ID: current.googleID, OK: true, Limits: []quotas.Limit{
+								{Label: "5 hours", Window: 5 * time.Hour, Percent: current.googlePercent},
+							}},
+						}}, nil
+					},
+					RunTUI: func(ctx context.Context, _ io.Reader, _ io.Writer, read quotas.Reader, warm quotas.Warmer, _ ...string) error {
+						snapshot, err := read(ctx, true)
+						if err != nil {
+							return err
+						}
+						return warm(ctx, snapshot)
+					},
+				})
+				command.SetIn(&bytes.Buffer{})
+				command.SetOut(&bytes.Buffer{})
+				command.SetErr(&bytes.Buffer{})
+				command.SetArgs([]string{"--tui"})
+				require.NoError(t, command.ExecuteContext(t.Context()))
+				assert.Equal(t, len(steps), calls)
+			})
+			assertRecordedArgs(t, antigravity+".args", tc.wantAntigravity)
+			assertRecordedArgs(t, codex+".args", tc.wantCodex)
+		})
+	}
+}
+
+func assertRecordedArgs(t *testing.T, path, want string) {
+	t.Helper()
+	if want == "" {
+		assert.NoFileExists(t, path)
+		return
+	}
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, want, string(got))
 }
 
 func quotasOutput(t *testing.T, read quotas.Reader, args ...string) string {

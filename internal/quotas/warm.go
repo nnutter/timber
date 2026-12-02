@@ -3,6 +3,7 @@ package quotas
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math/big"
 	"os/exec"
@@ -11,44 +12,110 @@ import (
 	"time"
 )
 
-const maxWarmDelay = 5 * time.Minute
+const (
+	maxWarmDelay = 5 * time.Minute
+	warmPrompt   = "are you there?"
+)
 
-// Warmer checks a snapshot and prompts Antigravity if its window remains unused.
+// Warmer checks a snapshot and prompts providers whose five-hour windows remain unused.
 type Warmer func(context.Context, Snapshot) error
 
+type warmTarget struct {
+	serviceID string
+	unused    func(Snapshot) []string
+	warm      func(context.Context) error
+}
+
+type pendingWarm struct {
+	target warmTarget
+	ids    []string
+}
+
+var warmTargets = []warmTarget{
+	{
+		serviceID: googleID,
+		unused:    unusedGoogleWindows,
+		warm: func(ctx context.Context) error {
+			if err := exec.CommandContext(ctx, "antigravity", "--prompt", warmPrompt).Run(); err != nil {
+				return fmt.Errorf("warm antigravity: %w", err)
+			}
+			return nil
+		},
+	},
+	{
+		serviceID: codexID,
+		unused:    unusedCodexWindows,
+		warm: func(ctx context.Context) error {
+			if err := exec.CommandContext(ctx, "codex", "exec", "--ephemeral", "--skip-git-repo-check", warmPrompt).Run(); err != nil {
+				return fmt.Errorf("warm codex: %w", err)
+			}
+			return nil
+		},
+	},
+}
+
 // NewWarmer uses recheck to confirm zero usage after a random wait of up to five minutes.
-func NewWarmer(recheck func(context.Context) (Snapshot, error)) Warmer {
+func NewWarmer(recheck func(context.Context, ...string) (Snapshot, error)) Warmer {
 	return func(ctx context.Context, snapshot Snapshot) error {
-		unused := unusedGoogleWindows(snapshot)
-		if len(unused) == 0 {
+		pending := pendingWarms(snapshot)
+		if len(pending) == 0 {
 			return nil
 		}
 
-		delay, err := rand.Int(rand.Reader, big.NewInt(int64(maxWarmDelay)))
-		if err != nil {
-			return fmt.Errorf("choose quota warming delay: %w", err)
-		}
-		timer := time.NewTimer(time.Duration(delay.Int64()))
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
+		if err := waitWarmDelay(ctx); err != nil {
+			return err
 		}
 
-		confirmed, err := recheck(ctx)
+		confirmed, err := recheck(ctx, warmServiceIDs(pending)...)
 		if err != nil {
 			return fmt.Errorf("recheck quotas before warming: %w", err)
 		}
-		stillUnused := slices.ContainsFunc(unusedGoogleWindows(confirmed), func(id string) bool {
-			return slices.Contains(unused, id)
-		})
-		if !stillUnused {
-			return nil
+
+		var errs []error
+		for _, item := range pending {
+			stillUnused := slices.ContainsFunc(item.target.unused(confirmed), func(id string) bool {
+				return slices.Contains(item.ids, id)
+			})
+			if !stillUnused {
+				continue
+			}
+			if err := item.target.warm(ctx); err != nil {
+				errs = append(errs, err)
+			}
 		}
-		if err := exec.CommandContext(ctx, "antigravity", "--prompt", "are you there?").Run(); err != nil {
-			return fmt.Errorf("warm antigravity: %w", err)
+		return errors.Join(errs...)
+	}
+}
+
+func pendingWarms(snapshot Snapshot) []pendingWarm {
+	var pending []pendingWarm
+	for _, target := range warmTargets {
+		if ids := target.unused(snapshot); len(ids) > 0 {
+			pending = append(pending, pendingWarm{target: target, ids: ids})
 		}
+	}
+	return pending
+}
+
+func warmServiceIDs(pending []pendingWarm) []string {
+	ids := make([]string, 0, len(pending))
+	for _, item := range pending {
+		ids = append(ids, item.target.serviceID)
+	}
+	return ids
+}
+
+func waitWarmDelay(ctx context.Context) error {
+	delay, err := rand.Int(rand.Reader, big.NewInt(int64(maxWarmDelay)))
+	if err != nil {
+		return fmt.Errorf("choose quota warming delay: %w", err)
+	}
+	timer := time.NewTimer(time.Duration(delay.Int64()))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
 		return nil
 	}
 }
@@ -66,6 +133,23 @@ func unusedGoogleWindows(snapshot Snapshot) []string {
 	return ids
 }
 
+func unusedCodexWindows(snapshot Snapshot) []string {
+	var ids []string
+	for _, report := range snapshot.Reports {
+		if !report.OK || !isCodexReport(report.ID) {
+			continue
+		}
+		if slices.ContainsFunc(report.Limits, unusedPrimarySessionLimit) {
+			ids = append(ids, report.ID)
+		}
+	}
+	return ids
+}
+
+func unusedPrimarySessionLimit(limit Limit) bool {
+	return unusedSessionLimit(limit) && !strings.Contains(limit.Label, ", ")
+}
+
 func unusedSessionLimit(limit Limit) bool {
 	if limit.Window != sessionWindow {
 		return false
@@ -75,4 +159,8 @@ func unusedSessionLimit(limit Limit) bool {
 
 func isGoogleReport(id string) bool {
 	return id == googleID || strings.HasPrefix(id, googleID+"-")
+}
+
+func isCodexReport(id string) bool {
+	return id == codexID
 }
