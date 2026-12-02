@@ -58,8 +58,11 @@ func qualifiedNames(queries Queries, allowRepoOnly bool) func(*cobra.Command, []
 // CreateArgs completes the optional name[@repo] argument, then directories
 // for the path argument.
 func CreateArgs(queries Queries) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return func(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	return func(command *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		if len(args) == 1 {
+			if command.Flags().Changed("repo") || isBatchCommand(command.Parent()) {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
 			return nil, cobra.ShellCompDirectiveFilterDirs
 		}
 		if len(args) > 1 {
@@ -70,6 +73,13 @@ func CreateArgs(queries Queries) func(*cobra.Command, []string, string) ([]strin
 		}
 		return RepoQualifiers(queries)(nil, args, toComplete)
 	}
+}
+
+func isBatchCommand(command *cobra.Command) bool {
+	if command == nil {
+		return false
+	}
+	return command.Name() == "batch"
 }
 
 // MoveArgs completes the worktree name, then directories for the path

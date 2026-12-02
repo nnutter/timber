@@ -138,7 +138,7 @@ func createWorktreeCheckout(runtime Runtime, input io.Reader, repoName, raw, exp
 	if err != nil {
 		return createdWorktree{}, err
 	}
-	if err := rejectDuplicateWorktree(runtime, repository, repo.Name, branchName, worktreePath); err != nil {
+	if err := rejectDuplicateWorktree(runtime, repository, repo.Name, branchName, worktreePath, hasExplicitPath); err != nil {
 		return createdWorktree{}, err
 	}
 	upstreamBranch, err := addCreateBranch(runtime, repository, branchName, worktreePath, upstream, hasExplicitPath)
@@ -182,18 +182,18 @@ func createWorktreePath(runtime Runtime, repoName, branchName, explicitPath stri
 	return runtime.absolutePath(explicitPath)
 }
 
-func rejectDuplicateWorktree(runtime Runtime, repository *Repository, repoName, branchName, worktreePath string) error {
-	if err := rejectNonEmptyWorktreeDirectory(worktreePath); err != nil {
-		return err
-	}
+func rejectDuplicateWorktree(runtime Runtime, repository *Repository, repoName, branchName, worktreePath string, hasExplicitPath bool) error {
 	worktrees, err := runtime.managedWorktreesFromRepository(repository, repoName)
 	if err != nil {
 		return err
 	}
-	if _, err := managedWorktreeByName(worktrees, branchName); err == nil {
+	if existing, err := managedWorktreeByName(worktrees, branchName); err == nil {
+		if !hasExplicitPath || isSame(canonicalPath(existing.Path), canonicalPath(worktreePath)) {
+			return existingWorktreeError{name: branchName, path: existing.Path}
+		}
 		return fmt.Errorf("worktree %q already exists", branchName)
 	}
-	return nil
+	return rejectNonEmptyWorktreeDirectory(worktreePath)
 }
 
 func addCreateBranch(runtime Runtime, repository *Repository, branchName, worktreePath, upstream string, hasExplicitPath bool) (string, error) {

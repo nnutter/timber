@@ -395,6 +395,15 @@ func (x *zshCommandOptions) writeFunctionFile(target string, root *cobra.Command
             --no-cd)
                 no_cd=1
                 ;;
+            --repo)
+                forward+=("$arg")
+                no_cd=1
+                skip_next=1
+                ;;
+            --repo=*)
+                forward+=("$arg")
+                no_cd=1
+                ;;
             -u|--upstream)
                 forward+=("$arg")
                 skip_next=1

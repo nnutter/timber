@@ -15,6 +15,21 @@ type CreateReporters struct {
 	SetupWarning func(io.Writer, SetupKind, error) error
 }
 
+type existingWorktreeError struct {
+	name string
+	path string
+}
+
+func (x existingWorktreeError) Error() string {
+	return fmt.Sprintf("worktree %q already exists", x.name)
+}
+
+// ExistingWorktreePath returns the checkout path for a duplicate create.
+func ExistingWorktreePath(err error) (string, bool) {
+	existing, ok := errors.AsType[existingWorktreeError](err)
+	return existing.path, ok
+}
+
 func rejectNonEmptyWorktreeDirectory(worktreePath string) error {
 	info, err := os.Stat(worktreePath)
 	if errors.Is(err, os.ErrNotExist) {
