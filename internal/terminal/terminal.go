@@ -3,6 +3,8 @@ package terminal
 import (
 	"io"
 	"os"
+
+	"golang.org/x/term"
 )
 
 // IsInteractive reports whether the input and controlling terminal are usable.
@@ -12,11 +14,7 @@ func IsInteractive(input io.Reader) bool {
 		return false
 	}
 
-	fileInfo, err := file.Stat()
-	if err != nil {
-		return false
-	}
-	if fileInfo.Mode()&os.ModeCharDevice == 0 {
+	if !term.IsTerminal(int(file.Fd())) {
 		return false
 	}
 

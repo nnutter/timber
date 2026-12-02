@@ -97,8 +97,10 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		clicreate.New(createDeps),
 		clicreate.NewBatch(createDeps),
 		cliforeach.New(cliforeach.Dependencies{
-			Runtime:  runtime,
-			Complete: cliComplete.BatchNames(runtime),
+			Runtime:      runtime,
+			CreateMember: createMember,
+			Complete:     cliComplete.BatchNames(runtime),
+			CompleteRepo: completeRepoFlag,
 		}),
 		cliforeach.NewWorker(),
 		clilist.New(clilist.Dependencies{

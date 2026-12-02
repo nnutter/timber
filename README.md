@@ -423,11 +423,13 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `repo remove` | Unregister a bare repository once its worktrees are gone |
 | `repo rename` | Rename a repository and move its worktree directories |
 | `config` | Show settings or change them with `show`, `get`, `set`, `append`, and `remove` (`rm`); keys and values complete in the shell |
-| `create` | Create a worktree for a branch |
+| `create` | Create a worktree for a branch, optionally across repositories with repeatable `--repo` |
+| `batch create` | Create same-name worktrees in two or more repositories |
+| `foreach` | Run a command or start an agent in each worktree of a batch |
 | `switch` | Shell-only: `cd` into a worktree, creating it first with `-c` |
-| `list` | List worktrees with merge/dirtiness status, optional TODO.md progress (`-t`/`--todo`, implied by `--json`), and optional commit review progress (`-r`/`--review`, implied by `--json`; `--json`, `--pr`, `--sort`, `-L`/`--location` for checkout paths in the last column, `--locations-only` for one path per line) |
+| `list` | List worktrees with merge/dirtiness status, optional TODO and review progress (`--todo`, `--review`, or `--json`), and checkout paths (`--location` or `--locations-only`), or show one table per batch with `--batches` |
 | `prune` | Remove clean, merged worktrees (`--dry-run`, `--prompt`) |
-| `remove` | Remove one worktree and delete its branch (`--force` overrides safety checks, including unresolved worktree TODOs) |
+| `remove` | Remove worktrees and their branches, optionally across repositories with repeatable `--repo` (`--force` overrides safety checks) |
 | `move` | Move a worktree checkout to a new path (`name[@repo] <path>`) |
 | `pr create` | Open a GitHub pull request for a pushed worktree branch (`--title`, `--body`, `--base`, `--draft`) |
 | `status` | Show Git, review, and pull request status alongside worktree and repository TODO progress |
@@ -437,6 +439,30 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `todo` | Open the repository's `TODO.md` in `$EDITOR` (`@<repo>` selects a registered repository, `--worktree` opens the worktree list, `--both` opens both lists) |
 | `quotas` | Show AI subscription usage, soonest waste first (`--tui` refreshes every 5 minutes, keys 1/5/0 choose 1/5/10, `--json` prints the report, `--rolling` includes OpenCode Go's 5-hour window) |
 | `generate zsh` | Generate the `t` wrapper, completion, and autoload helper |
+
+### Work across repositories
+
+A batch consists of worktrees with the same name in at least two registered repositories.
+Create them together with `batch create` or `create --repo`, or create them one at a time using the same name.
+
+```bash
+timber batch create tool-updates@backend --repo frontend
+timber list --batches
+timber foreach tool-updates -- git rev-parse HEAD
+timber foreach tool-updates --codex 'Run mise run upgrade and review the diff.'
+timber remove tool-updates@backend --repo frontend
+```
+
+`create` and `remove` combine the `@repo` qualifier with each `--repo` flag.
+They report the result for each repository and warn when the worktree is already in the requested state.
+`list --batches @backend` shows all members of batches that include `backend`.
+
+`foreach` creates a dedicated local Rex session with one tab per repository.
+Pass repeatable `--repo` flags to `foreach` to create or reuse worktrees in those repositories before launching the jobs.
+Rex is the default orchestrator and can be selected explicitly with `--orchestrator rex`.
+The agent flags are `--antigravity`, `--claude`, `--codex`, `--grok`, `--muse`, and `--pi`.
+Press `q` or Escape to detach, Ctrl+C to send SIGINT, or `t` to send SIGTERM to running jobs.
+The Rex session stays open for you to inspect the output or continue an agent conversation.
 
 ## Typical Flow
 
