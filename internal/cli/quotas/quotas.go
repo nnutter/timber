@@ -29,13 +29,13 @@ type Dependencies struct {
 
 // New constructs the command that shows which subscription to use next.
 func New(deps Dependencies) *cobra.Command {
-	recheck := func(ctx context.Context) (quotas.Snapshot, error) {
+	recheck := func(ctx context.Context, _ ...string) (quotas.Snapshot, error) {
 		return deps.Read(ctx, true)
 	}
 	if deps.Read == nil {
 		collector := quotas.NewCollector()
 		deps.Read = collector.Reports
-		recheck = collector.RecheckGoogle
+		recheck = collector.Recheck
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now

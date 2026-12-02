@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -21,8 +22,6 @@ type fetcher struct {
 // Collector shares one read of every service.
 // A fresh answer is kept for a minute. A forced read still waits at least ten seconds.
 type Collector struct {
-	source   Source
-	client   *http.Client
 	fetchers []fetcher
 	now      func() time.Time
 
@@ -32,13 +31,15 @@ type Collector struct {
 	snapshot Snapshot
 }
 
-// RecheckGoogle reads Google's usage without using the report cache.
-func (c *Collector) RecheckGoogle(ctx context.Context) (Snapshot, error) {
-	reports, fetchErr := fetchGoogle(ctx, c.source, c.client)
-	if err := ctx.Err(); err != nil {
-		return Snapshot{}, err
+// Recheck reads the named services without using the report cache.
+func (c *Collector) Recheck(ctx context.Context, ids ...string) (Snapshot, error) {
+	selected := make([]fetcher, 0, len(ids))
+	for _, item := range c.fetchers {
+		if slices.Contains(ids, item.id) {
+			selected = append(selected, item)
+		}
 	}
-	return Snapshot{FetchedAt: c.clock().UTC(), Reports: guard(googleID, googleName, reports, fetchErr)}, nil
+	return c.readFetchers(ctx, selected)
 }
 
 // Reports returns the last answer while it is fresh, or a new read of every service.
@@ -71,9 +72,13 @@ func (c *Collector) clock() time.Time {
 }
 
 func (c *Collector) read(ctx context.Context) (Snapshot, error) {
-	results := make([][]Report, len(c.fetchers))
+	return c.readFetchers(ctx, c.fetchers)
+}
+
+func (c *Collector) readFetchers(ctx context.Context, fetchers []fetcher) (Snapshot, error) {
+	results := make([][]Report, len(fetchers))
 	var group sync.WaitGroup
-	for index, item := range c.fetchers {
+	for index, item := range fetchers {
 		group.Go(func() {
 			reports, err := item.fetch(ctx)
 			results[index] = guard(item.id, item.name, reports, err)
@@ -95,8 +100,6 @@ func NewCollector() *Collector {
 	source := Source{}
 	client := NewHTTPClient()
 	return &Collector{
-		source:   source,
-		client:   client,
 		fetchers: defaultFetchers(source, client),
 	}
 }

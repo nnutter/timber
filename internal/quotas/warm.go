@@ -17,7 +17,7 @@ const maxWarmDelay = 5 * time.Minute
 type Warmer func(context.Context, Snapshot) error
 
 // NewWarmer uses recheck to confirm zero usage after a random wait of up to five minutes.
-func NewWarmer(recheck func(context.Context) (Snapshot, error)) Warmer {
+func NewWarmer(recheck func(context.Context, ...string) (Snapshot, error)) Warmer {
 	return func(ctx context.Context, snapshot Snapshot) error {
 		unused := unusedGoogleWindows(snapshot)
 		if len(unused) == 0 {
@@ -36,7 +36,7 @@ func NewWarmer(recheck func(context.Context) (Snapshot, error)) Warmer {
 		case <-timer.C:
 		}
 
-		confirmed, err := recheck(ctx)
+		confirmed, err := recheck(ctx, googleID)
 		if err != nil {
 			return fmt.Errorf("recheck quotas before warming: %w", err)
 		}
