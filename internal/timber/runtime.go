@@ -1459,7 +1459,7 @@ func (x Runtime) inferUniqueRepoForWorktree(worktreeName string) (string, error)
 	case 1:
 		return matches[0], nil
 	case 0:
-		return "", fmt.Errorf("worktree %s not found", worktreeName)
+		return "", missingWorktreeError{name: worktreeName, unqualified: true}
 	default:
 		slices.Sort(matches)
 		return "", fmt.Errorf(

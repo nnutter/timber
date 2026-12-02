@@ -71,7 +71,7 @@ func managedWorktreeByName(worktrees []managedWorktree, name string) (managedWor
 		return worktrees[index], nil
 	}
 
-	return managedWorktree{}, fmt.Errorf("unknown worktree %q", name)
+	return managedWorktree{}, missingWorktreeError{name: name}
 }
 
 func managedWorktreeForPath(worktrees []managedWorktree, path string) (managedWorktree, error) {

@@ -12,6 +12,24 @@ type worktreeRemovalResult struct {
 	removingCurrentDirectory bool
 }
 
+type missingWorktreeError struct {
+	name        string
+	unqualified bool
+}
+
+func (x missingWorktreeError) Error() string {
+	if x.unqualified {
+		return fmt.Sprintf("worktree %s not found", x.name)
+	}
+	return fmt.Sprintf("unknown worktree %q", x.name)
+}
+
+// WorktreeAlreadyRemoved reports whether a named worktree was absent.
+func WorktreeAlreadyRemoved(err error) bool {
+	_, ok := errors.AsType[missingWorktreeError](err)
+	return ok
+}
+
 // removeEmptyParents removes path and empty ancestor directories up to (but not
 // including) stopPath or the filesystem root.
 func removeEmptyParents(path string, stopPath string) error {

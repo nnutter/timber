@@ -549,14 +549,11 @@ func (x *zshCommandOptions) writeFunctionFile(target string, root *cobra.Command
         local command_status
         command timber "$@"
         command_status=$?
-        if (( command_status != 0 )); then
-            return $command_status
-        fi
-        # Only leave the directory if remove deleted it. Removing some other
-        # worktree leaves the caller's directory in place.
+        # A batch can remove the current directory and fail elsewhere.
         if ! [[ -d "$PWD" ]]; then
-            cd "$HOME"
+            cd "$HOME" || return $?
         fi
+        return $command_status
         ;;
     *)
         command timber "$@"

@@ -128,6 +128,7 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		cliremove.New(cliremove.Dependencies{
 			Remove:        runtime.RemoveWorktree,
 			Complete:      cliComplete.QualifiedWorktreeNames(runtime),
+			CompleteRepo:  completeRepoFlag,
 			RenderStatus:  renderStatus,
 			RenderWarning: renderWarning,
 		}),
