@@ -16,6 +16,7 @@ type ListJSONWorktree struct {
 	TodoTotal   *int                    `json:"todoTotal,omitzero"`
 	PullRequest string                  `json:"pullRequest"`
 	Review      *ListJSONReviewProgress `json:"review,omitzero"`
+	InBatch     bool                    `json:"in_batch,omitzero"`
 }
 
 // ListJSONReviewProgress counts reviewed commits.
@@ -24,7 +25,7 @@ type ListJSONReviewProgress struct {
 	Total    int `json:"total"`
 }
 
-func worktreesToListJSON(worktrees []managedWorktree) []ListJSONWorktree {
+func worktreesToListJSON(worktrees []managedWorktree, batches bool) []ListJSONWorktree {
 	records := make([]ListJSONWorktree, 0, len(worktrees))
 	for _, worktree := range worktrees {
 		record := ListJSONWorktree{
@@ -39,6 +40,7 @@ func worktreesToListJSON(worktrees []managedWorktree) []ListJSONWorktree {
 			Merged:      worktree.Merged,
 			StatusError: worktree.ListError,
 			PullRequest: worktree.PullRequest,
+			InBatch:     batches,
 		}
 		record.TodoDone = new(worktree.Todo.Done)
 		record.TodoTotal = new(worktree.Todo.Total)

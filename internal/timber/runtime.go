@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,6 +129,27 @@ func (runtime Runtime) AddRepo(source, name, alias string) (string, string, erro
 		return "", "", err
 	}
 	return repoName, targetPath, nil
+}
+
+// BatchWorktrees resolves the same-name checkouts across registered repos.
+func (runtime Runtime) BatchWorktrees(name string) ([]WorktreeRef, error) {
+	if err := ValidateWorktreeName(name); err != nil {
+		return nil, err
+	}
+	worktrees, err := runtime.allBatchCandidates()
+	if err != nil {
+		return nil, err
+	}
+	if !batchNames(worktrees)[name] {
+		return nil, fmt.Errorf("batch %q needs worktrees in at least two repositories", name)
+	}
+	var members []WorktreeRef
+	for _, worktree := range worktrees {
+		if worktree.Name == name {
+			members = append(members, worktree.ref())
+		}
+	}
+	return members, nil
 }
 
 // BumpTag fetches origin and creates the next semantic version tag on the
@@ -428,12 +450,16 @@ func (runtime Runtime) ListWorktrees(ctx context.Context, stdout io.Writer, opti
 	}
 
 	selection := repoSelection{runtime: runtime}
+	var repoFilter string
 	if options.RepoArg != "" {
 		repo, err := runtime.parseRepoOnlyArg(options.RepoArg)
 		if err != nil {
 			return err
 		}
-		selection.RepoName = repo
+		repoFilter = repo
+		if !options.Batches {
+			selection.RepoName = repo
+		}
 	}
 
 	repos, err := selection.reposToConsider()
@@ -443,6 +469,9 @@ func (runtime Runtime) ListWorktrees(ctx context.Context, stdout io.Writer, opti
 	worktrees, err := collectListedWorktrees(runtime, repos, listWorktreeEnricher(runtime, sortBy, options))
 	if err != nil {
 		return err
+	}
+	if options.Batches {
+		worktrees = filterBatches(worktrees, repoFilter)
 	}
 	sortBy.sort(worktrees)
 	if !options.LocationsOnly {
@@ -494,6 +523,16 @@ func (runtime Runtime) PruneWorktrees(input io.Reader, output io.Writer, repoArg
 		return err
 	}
 	return finishPrune(runtime, output, selectedWorktrees, prompt, dryRun, reporters)
+}
+
+// QueryBatchNames returns the names of batches matching a completion prefix.
+func (runtime Runtime) QueryBatchNames(prefix string) ([]string, error) {
+	worktrees, err := runtime.allBatchCandidates()
+	if err != nil {
+		return nil, err
+	}
+	names := slices.Sorted(maps.Keys(batchNames(worktrees)))
+	return slices.DeleteFunc(names, func(name string) bool { return !strings.HasPrefix(name, prefix) }), nil
 }
 
 // QueryRegisteredRepoNames lists registered repository names with the
@@ -865,6 +904,16 @@ func (x Runtime) absolutePath(path string) (string, error) {
 		return "", fmt.Errorf("current directory is not set")
 	}
 	return filepath.Abs(filepath.Join(x.CurrentDirectory, path))
+}
+
+func (runtime Runtime) allBatchCandidates() ([]managedWorktree, error) {
+	repos, err := runtime.listRegisteredRepos()
+	if err != nil {
+		return nil, err
+	}
+	return collectListedWorktrees(runtime, repos, func(_ *Repository, worktree managedWorktree) (managedWorktree, error) {
+		return worktree, nil
+	})
 }
 
 func (x Runtime) autoInstallHKHooks(ctx context.Context, input io.Reader, output io.Writer, repository *Repository, upstream, worktreePath string, prompter SetupPrompter, reportWarning func(io.Writer, SetupKind, error) error) {
@@ -1459,7 +1508,7 @@ func (x Runtime) inferUniqueRepoForWorktree(worktreeName string) (string, error)
 	case 1:
 		return matches[0], nil
 	case 0:
-		return "", fmt.Errorf("worktree %s not found", worktreeName)
+		return "", missingWorktreeError{name: worktreeName, unqualified: true}
 	default:
 		slices.Sort(matches)
 		return "", fmt.Errorf(

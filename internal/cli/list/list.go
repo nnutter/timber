@@ -68,6 +68,7 @@ func New(deps Dependencies) *cobra.Command {
 	command.Flags().BoolVarP(&options.Location, "location", "L", false, "Include worktree location as the last column")
 	command.Flags().BoolVar(&options.LocationsOnly, "locations-only", false, "Print only worktree locations, one per line")
 	command.Flags().BoolVar(&options.JSON, "json", false, "Output worktrees as JSON instead of a table")
+	command.Flags().BoolVar(&options.Batches, "batches", false, "List worktrees with the same name in multiple repositories")
 	command.Flags().Var(&sortBy, "sort", "Sort worktrees by recency (newest commit first), repo, or worktree")
 	command.MarkFlagsMutuallyExclusive("locations-only", "json")
 	command.MarkFlagsMutuallyExclusive("locations-only", "pr")

@@ -26,6 +26,19 @@ func withError(names []string, err error) ([]string, cobra.ShellCompDirective) {
 	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
+// BatchNames completes names that exist in multiple repositories.
+func BatchNames(queries interface {
+	QueryBatchNames(string) ([]string, error)
+},
+) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return func(_ *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
+		if len(args) != 0 {
+			return nil, cobra.ShellCompDirectiveDefault
+		}
+		return withError(queries.QueryBatchNames(prefix))
+	}
+}
+
 // QualifiedWorktreeNames completes worktree names and qualified
 // worktree@repo selectors.
 func QualifiedWorktreeNames(queries Queries) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
@@ -58,8 +71,11 @@ func qualifiedNames(queries Queries, allowRepoOnly bool) func(*cobra.Command, []
 // CreateArgs completes the optional name[@repo] argument, then directories
 // for the path argument.
 func CreateArgs(queries Queries) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return func(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	return func(command *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		if len(args) == 1 {
+			if command.Flags().Changed("repo") || isBatchCommand(command.Parent()) {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
 			return nil, cobra.ShellCompDirectiveFilterDirs
 		}
 		if len(args) > 1 {
@@ -70,6 +86,13 @@ func CreateArgs(queries Queries) func(*cobra.Command, []string, string) ([]strin
 		}
 		return RepoQualifiers(queries)(nil, args, toComplete)
 	}
+}
+
+func isBatchCommand(command *cobra.Command) bool {
+	if command == nil {
+		return false
+	}
+	return command.Name() == "batch"
 }
 
 // MoveArgs completes the worktree name, then directories for the path

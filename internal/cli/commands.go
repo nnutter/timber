@@ -15,6 +15,7 @@ import (
 	cliComplete "github.com/nnutter/timber/internal/cli/complete"
 	cliconfig "github.com/nnutter/timber/internal/cli/config"
 	clicreate "github.com/nnutter/timber/internal/cli/create"
+	cliforeach "github.com/nnutter/timber/internal/cli/foreach"
 	"github.com/nnutter/timber/internal/cli/generate"
 	cligit "github.com/nnutter/timber/internal/cli/git"
 	clihooks "github.com/nnutter/timber/internal/cli/hooks"
@@ -57,6 +58,22 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 	create := func(ctx context.Context, input io.Reader, output io.Writer, repoName, raw, explicitPath string, hasExplicitPath bool, upstream string) (string, error) {
 		return runtime.CreateManagedWorktree(ctx, input, output, repoName, raw, explicitPath, hasExplicitPath, upstream, createReporters)
 	}
+	createMember := func(ctx context.Context, input io.Reader, output io.Writer, repoName, name, upstream string) (string, error) {
+		reporters := createReporters
+		reporters.Created = func(io.Writer, string) error { return nil }
+		return runtime.CreateManagedWorktree(ctx, input, output, repoName, name, "", false, upstream, reporters)
+	}
+	completeRepo := cliComplete.RegisteredRepoNames(runtime)
+	completeRepoFlag := func(command *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+		return completeRepo(command, nil, prefix)
+	}
+	createDeps := clicreate.Dependencies{
+		Create:       create,
+		CreateMember: createMember,
+		ReportPath:   runtime.ReportCreatedWorktreePath,
+		Complete:     cliComplete.CreateArgs(runtime),
+		CompleteRepo: completeRepoFlag,
+	}
 	return []*cobra.Command{
 		clibump.New(clibump.Dependencies{
 			Bump: func(ctx context.Context, input io.Reader, output io.Writer, raw string, request clibump.Request) (clibump.Result, error) {
@@ -77,15 +94,20 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		}),
 		clicheck.New(runtime.CurrentDirectory),
 		cliconfig.New(runtime),
-		clicreate.New(clicreate.Dependencies{
-			Create:     create,
-			ReportPath: runtime.ReportCreatedWorktreePath,
-			Complete:   cliComplete.CreateArgs(runtime),
+		clicreate.New(createDeps),
+		clicreate.NewBatch(createDeps),
+		cliforeach.New(cliforeach.Dependencies{
+			Runtime:      runtime,
+			CreateMember: createMember,
+			Complete:     cliComplete.BatchNames(runtime),
+			CompleteRepo: completeRepoFlag,
 		}),
+		cliforeach.NewWorker(),
 		clilist.New(clilist.Dependencies{
 			List: func(ctx context.Context, stdout io.Writer, options timber.ListOptions) error {
 				return runtime.ListWorktrees(ctx, stdout, options, timber.ListRenderers{
 					Table:     clilist.ReportTable,
+					Batches:   clilist.ReportBatches,
 					JSON:      clilist.ReportJSON,
 					Locations: clilist.ReportLocations,
 				})
@@ -115,6 +137,7 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		cliremove.New(cliremove.Dependencies{
 			Remove:        runtime.RemoveWorktree,
 			Complete:      cliComplete.QualifiedWorktreeNames(runtime),
+			CompleteRepo:  completeRepoFlag,
 			RenderStatus:  renderStatus,
 			RenderWarning: renderWarning,
 		}),
