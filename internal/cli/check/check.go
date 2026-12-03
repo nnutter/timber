@@ -19,7 +19,8 @@ var unfinishedSubject = regexp.MustCompile(`(?i)^(?:(?:fixup|amend|reword|squash
 
 // New constructs the command that validates a range of commits.
 func New(dir string) *cobra.Command {
-	return &cobra.Command{
+	var ci bool
+	command := &cobra.Command{
 		Use:   "check [revision-range]",
 		Short: "Check commit messages in a Git history range",
 		Long:  "Check commit messages in a Git history range. The default range is @{upstream}..HEAD.",
@@ -39,12 +40,14 @@ func New(dir string) *cobra.Command {
 				}
 				return fmt.Errorf("read Git range %q: %w", revision, err)
 			}
-			return checkHistory(string(output))
+			return checkHistory(string(output), ci)
 		},
 	}
+	command.Flags().BoolVar(&ci, "ci", false, "Reject unfinished commit subjects")
+	return command
 }
 
-func checkHistory(output string) error {
+func checkHistory(output string, ci bool) error {
 	if output == "" {
 		return nil
 	}
@@ -55,17 +58,19 @@ func checkHistory(output string) error {
 	}
 	var failures []error
 	for i := 0; i < len(fields); i += recordWidth {
-		if problems := checkMessage(fields[i+1], fields[i+2], fields[i+3], fields[i+4]); len(problems) != 0 {
+		if problems := checkMessage(fields[i+1], fields[i+2], fields[i+3], fields[i+4], ci); len(problems) != 0 {
 			failures = append(failures, fmt.Errorf("%s %q: %s", fields[i], fields[i+1], strings.Join(problems, "; ")))
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func checkMessage(subject, body, changeID, trailers string) []string {
+func checkMessage(subject, body, changeID, trailers string, ci bool) []string {
 	var problems []string
 	if unfinishedSubject.MatchString(subject) {
-		problems = append(problems, "unfinished commit subject")
+		if ci {
+			problems = append(problems, "unfinished commit subject")
+		}
 	} else {
 		problems = checkMessageFormat(subject, body, trailers)
 	}
