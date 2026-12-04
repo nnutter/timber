@@ -2,6 +2,7 @@
 package foreach
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +16,7 @@ import (
 	"github.com/nnutter/timber/internal/timber"
 )
 
-var agents = []string{"antigravity", "claude", "codex", "grok", "muse", "pi"}
+var agents = batch.AgentNames()
 
 // Dependencies connects the CLI to batch discovery and worktree creation.
 type Dependencies struct {
@@ -30,8 +31,8 @@ func New(deps Dependencies) *cobra.Command {
 	var orchestrator string
 	var repos []string
 	command := new(cobra.Command{
-		Use:               "foreach <name> -- <command> [args...]",
-		Short:             "Run a command or agent prompt in every worktree of a batch",
+		Use:               "foreach <name> [-- <command> [args...]]",
+		Short:             "Open a batch dashboard or dispatch a command or agent prompt",
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: deps.Complete,
 	})
@@ -41,29 +42,32 @@ func New(deps Dependencies) *cobra.Command {
 		panic(err)
 	}
 	for _, agent := range agents {
-		command.Flags().String(agent, "", "Start "+agent+" with the given prompt")
+		command.Flags().String(agent, "", "Send a prompt to "+agent+" or start a new conversation")
 	}
 	command.MarkFlagsMutuallyExclusive(agents...)
 	command.RunE = func(command *cobra.Command, args []string) error {
 		if orchestrator != "rex" {
 			return fmt.Errorf("unknown orchestrator %q (available: rex)", orchestrator)
 		}
-		arguments, err := jobArguments(command, args)
+		task, err := taskFromArgs(command, args)
 		if err != nil {
 			return err
 		}
-		return run(command, deps, args[0], repos, arguments)
+		return run(command, deps, args[0], repos, task)
 	}
 	return command
 }
 
-func run(command *cobra.Command, deps Dependencies, raw string, repos, arguments []string) error {
+func run(command *cobra.Command, deps Dependencies, raw string, repos []string, task batch.Task) error {
+	launch := func(name string, members []timber.WorktreeRef) error {
+		return batch.Run(command.Context(), deps.Runtime.NewCommand, deps.Runtime.WorktreeRoot, name, members, task, command.InOrStdin(), command.OutOrStdout())
+	}
 	if len(repos) == 0 {
 		members, err := deps.Runtime.BatchWorktrees(raw)
 		if err != nil {
 			return err
 		}
-		return batch.Run(command.Context(), deps.Runtime.NewCommand, raw, members, arguments, command.InOrStdin(), command.OutOrStdout())
+		return launch(raw, members)
 	}
 	name, targets, err := timber.WorktreeTargets(raw, repos)
 	if err != nil {
@@ -89,22 +93,25 @@ func run(command *cobra.Command, deps Dependencies, raw string, repos, arguments
 	if len(members) == 0 {
 		return setupErr
 	}
-	return errors.Join(setupErr, batch.Run(command.Context(), deps.Runtime.NewCommand, name, members, arguments, command.InOrStdin(), command.OutOrStdout()))
+	return errors.Join(setupErr, launch(name, members))
 }
 
-func jobArguments(command *cobra.Command, args []string) ([]string, error) {
+func taskFromArgs(command *cobra.Command, args []string) (batch.Task, error) {
 	for _, agent := range agents {
 		if !command.Flags().Changed(agent) {
 			continue
 		}
-		return agentArguments(command, args, agent)
+		return agentTask(command, args, agent)
+	}
+	if len(args) == 1 && !hasSeparator(command) {
+		return batch.Task{}, nil
 	}
 	if len(args) > 1 {
 		if command.ArgsLenAtDash() == 1 && hasCommandName(args[1]) {
-			return args[1:], nil
+			return batch.Task{Arguments: args[1:]}, nil
 		}
 	}
-	return nil, errors.New("use foreach <name> -- <command> or specify an agent prompt")
+	return batch.Task{}, errors.New("use foreach <name> -- <command> or specify an agent prompt")
 }
 
 func hasCommandName(name string) bool {
@@ -115,35 +122,49 @@ func hasSeparator(command *cobra.Command) bool {
 	return command.ArgsLenAtDash() >= 0
 }
 
-func agentArguments(command *cobra.Command, args []string, agent string) ([]string, error) {
+func agentTask(command *cobra.Command, args []string, agent string) (batch.Task, error) {
 	if len(args) != 1 || hasSeparator(command) {
-		return nil, errors.New("an agent prompt cannot be combined with a command")
+		return batch.Task{}, errors.New("an agent prompt cannot be combined with a command")
 	}
 	prompt, err := command.Flags().GetString(agent)
 	if err != nil {
-		return nil, err
+		return batch.Task{}, err
 	}
 	if strings.TrimSpace(prompt) == "" {
-		return nil, errors.New("an agent prompt must not be empty")
+		return batch.Task{}, errors.New("an agent prompt must not be empty")
 	}
-	if agent == "antigravity" {
-		return []string{agent, "--prompt-interactive=" + prompt}, nil
-	}
-	return []string{agent, "--", prompt}, nil
+	return batch.Task{Agent: agent, Prompt: prompt}, nil
 }
 
 // NewWorker supplies the executable Rex launches inside each terminal.
 func NewWorker() *cobra.Command {
-	return new(cobra.Command{
+	var resultPath string
+	var statusID string
+	var commandTab bool
+	var agentTab bool
+	command := new(cobra.Command{
 		Use:    batch.WorkerCommand + " <directory> <socket> -- <command> [args...]",
 		Short:  "Run a batch job inside its Rex terminal",
 		Hidden: true,
-		Args:   cobra.MinimumNArgs(3),
+		Args:   cobra.MinimumNArgs(2),
 		RunE: func(command *cobra.Command, args []string) error {
 			if command.ArgsLenAtDash() != 2 {
 				return errors.New("expected a command after --")
 			}
-			return batch.RunWorker(args[0], args[1], args[2:], command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr())
+			if len(args) == 2 {
+				if !commandTab {
+					return errors.New("expected a command after --")
+				}
+			}
+			if cmp.Or(commandTab, agentTab) {
+				return batch.RunTab(command.Context(), args[0], args[1], resultPath, statusID, agentTab, args[2:], command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr())
+			}
+			return batch.RunWorker(args[0], args[1], statusID, resultPath, args[2:], command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr())
 		},
 	})
+	command.Flags().StringVar(&resultPath, "result-path", "", "Record the command result before opening an interactive shell")
+	command.Flags().StringVar(&statusID, "status-id", "timber", "Rex program status ID")
+	command.Flags().BoolVar(&commandTab, "command-tab", false, "Keep the Rex terminal available for more commands")
+	command.Flags().BoolVar(&agentTab, "agent-tab", false, "Keep the Rex terminal available for more agent conversations")
+	return command
 }
