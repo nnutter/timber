@@ -469,6 +469,7 @@ The agent flags are `--antigravity`, `--claude`, `--codex`, `--grok`, `--muse`, 
 Run `foreach <name>` in a terminal to open the dashboard before submitting any jobs.
 The dashboard sends plain input to the agents and submits input starting with `!` to the worktrees' interactive shells.
 Choose an agent on the first prompt if the batch has no active agent and no agent flag was passed.
+Type to filter agents, use the arrow keys to move, and press Enter to send the prompt.
 Follow-up prompts go to the live conversations, and a prompt starts a new conversation in the same pane after an agent exits.
 When upgrading a batch with separate sessions, the dashboard can adopt the live agent session and leaves the older command session available for its output.
 The composer starts in Insert mode.

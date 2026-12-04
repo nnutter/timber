@@ -392,8 +392,22 @@ func selectOtherWorktree(t *testing.T, dashboard foreachDashboard) {
 func startAgentFromDashboard(t *testing.T, dashboard foreachDashboard, prompt string) {
 	t.Helper()
 	dashboard.send(t, "\x1b[200~"+prompt+"\x1b[201~\r")
-	require.Eventually(t, func() bool { return strings.Contains(dashboard.screen.String(), "Choose agent") }, 5*time.Second, 25*time.Millisecond)
-	dashboard.send(t, "jj\r")
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		assert.Regexp(collect, `(?m)^› antigravity *\n  claude`, dashboard.screen.String())
+	}, 5*time.Second, 25*time.Millisecond)
+	dashboard.send(t, "\x1b[B")
+	require.Eventually(t, func() bool { return strings.Contains(dashboard.screen.String(), "› claude") }, 5*time.Second, 25*time.Millisecond)
+	dashboard.send(t, "zzzzz\r")
+	require.Eventually(t, func() bool { return strings.Contains(dashboard.screen.String(), "No matching agents") }, 5*time.Second, 25*time.Millisecond)
+	dashboard.send(t, "\x1b")
+	require.Eventually(t, func() bool { return strings.Contains(dashboard.screen.String(), strings.Split(prompt, "\n")[0]) }, 5*time.Second, 25*time.Millisecond)
+	dashboard.send(t, "\rCoD")
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		screen := dashboard.screen.String()
+		assert.Contains(collect, screen, "› codex")
+		assert.NotContains(collect, screen, "claude")
+	}, 5*time.Second, 25*time.Millisecond)
+	dashboard.send(t, "\r")
 }
 
 func checkRexShells(t *testing.T, rexCall func(context.Context, ...string) ([]byte, error), session string, paths []string, filename string) {

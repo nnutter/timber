@@ -94,6 +94,7 @@ func watch(ctx context.Context, run rexRun, label string, members []timber.Workt
 		agent:     agent,
 		dispatch:  dispatch,
 		editor:    editor,
+		height:    24,
 		table:     viewport.New(viewport.WithWidth(80), viewport.WithHeight(20)),
 	})
 	screen.run.jobs = dashboardJobs(run.jobs, nil)
@@ -140,13 +141,13 @@ type monitor struct {
 	editor    textarea.Model
 	mode      promptMode
 	table     viewport.Model
+	height    int
 	notice    string
 	round     int
 	inflight  *submission
 	detached  bool
 	previous  []string
-	choosing  bool
-	choice    int
+	picker    *agentPicker
 }
 
 type (
@@ -179,9 +180,7 @@ func (m *monitor) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.key(message)
 	case tea.WindowSizeMsg:
-		m.table.SetWidth(message.Width)
-		m.table.SetHeight(max(1, message.Height-9))
-		m.editor.SetWidth(message.Width)
+		m.resize(message)
 	case jobsMessage:
 		return m, m.updateJobs(message)
 	case refreshMessage:
@@ -201,6 +200,11 @@ func (m *monitor) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *monitor) View() tea.View {
+	if m.picker != nil {
+		view := tea.NewView(m.picker.view(m.height))
+		view.AltScreen = true
+		return view
+	}
 	m.table.SetContent(renderWorktrees(m.rows, m.run.jobs, m.selection, !m.editor.Focused()))
 	footer := "↑/↓ move   space toggle   a enable all   x disable all   tab edit   q detach"
 	if m.editor.Focused() {
@@ -212,13 +216,8 @@ func (m *monitor) View() tea.View {
 	if m.notice != "" {
 		footer += "\n" + display.WarningStyle.Render(ansi.Strip(m.notice))
 	}
-	input := m.editor.View()
-	if m.choosing {
-		input = agentPicker(m.choice)
-		footer = "↑/↓ choose agent   enter send   esc cancel"
-	}
 	title := strings.TrimSuffix(m.label, batchLabelSuffix)
-	view := tea.NewView(title + "\n\n" + m.table.View() + "\n" + input + "\n" + footer)
+	view := tea.NewView(title + "\n\n" + m.table.View() + "\n" + m.editor.View() + "\n" + footer)
 	view.AltScreen = true
 	return view
 }
@@ -262,7 +261,7 @@ func (m *monitor) detach() tea.Cmd {
 }
 
 func (m *monitor) key(key tea.KeyPressMsg) tea.Cmd {
-	if m.choosing {
+	if m.picker != nil {
 		return m.keyPicker(key)
 	}
 	switch key.String() {
@@ -314,18 +313,21 @@ func (m *monitor) keyNormal(key tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *monitor) keyPicker(key tea.KeyPressMsg) tea.Cmd {
-	agents := AgentNames()
 	switch key.String() {
 	case "esc":
-		m.choosing = false
-	case "up", "k":
-		m.choice = (m.choice + len(agents) - 1) % len(agents)
-	case "down", "j":
-		m.choice = (m.choice + 1) % len(agents)
+		m.picker = nil
+	case "up", "ctrl+p":
+		m.picker.move(-1)
+	case "down", "ctrl+n":
+		m.picker.move(1)
 	case "enter":
-		m.choosing = false
-		m.setAgent(agents[m.choice])
-		return m.submit()
+		if name := m.picker.selected(); name != "" {
+			m.picker = nil
+			m.setAgent(name)
+			return m.submit()
+		}
+	default:
+		return m.picker.update(key)
 	}
 	return nil
 }
@@ -371,6 +373,16 @@ func (m *monitor) refresh() tea.Cmd {
 	}
 }
 
+func (m *monitor) resize(size tea.WindowSizeMsg) {
+	m.height = size.Height
+	if m.picker != nil {
+		m.picker.query.SetWidth(max(1, size.Width-2))
+	}
+	m.table.SetWidth(size.Width)
+	m.table.SetHeight(max(1, size.Height-9))
+	m.editor.SetWidth(size.Width)
+}
+
 func (m *monitor) send(sig syscall.Signal) tea.Cmd {
 	run, ctx := m.run, m.ctx
 	return func() tea.Msg {
@@ -402,8 +414,8 @@ func (m *monitor) submit() tea.Cmd {
 		return nil
 	}
 	if task.empty() {
-		m.choosing = true
-		return nil
+		m.picker = newAgentPicker(m.table.Width())
+		return m.picker.query.Focus()
 	}
 	return m.submitTask(task, targets)
 }
@@ -434,6 +446,9 @@ func (m *monitor) submitting() bool {
 }
 
 func (m *monitor) updateInput(message tea.Msg) tea.Cmd {
+	if m.picker != nil {
+		return m.picker.update(message)
+	}
 	var command tea.Cmd
 	if m.editor.Focused() {
 		if m.inflight != nil {
@@ -478,12 +493,6 @@ func inputTask(text, agent string) (Task, error) {
 		return Task{Shell: command}, nil
 	}
 	return Task{Agent: agent, Prompt: text}, nil
-}
-
-func agentPicker(selected int) string {
-	choices := AgentNames()
-	choices[selected] = "[" + choices[selected] + "]"
-	return "Choose agent  " + strings.Join(choices, "  ")
 }
 
 func readDashboard(ctx context.Context, run rexRun, label string, members []timber.WorktreeRef) ([]worktreeStatus, string, error) {
