@@ -448,6 +448,7 @@ Create them together with `batch create` or `create --repo`, or create them one 
 ```bash
 timber batch create tool-updates@backend --repo frontend
 timber list --batches
+timber foreach tool-updates
 timber foreach tool-updates -- git rev-parse HEAD
 timber foreach tool-updates --codex 'Run mise run upgrade and review the diff.'
 timber remove tool-updates@backend --repo frontend
@@ -457,12 +458,28 @@ timber remove tool-updates@backend --repo frontend
 They report the result for each repository and warn when the worktree is already in the requested state.
 `list --batches @backend` shows all members of batches that include `backend`.
 
-`foreach` creates a dedicated local Rex session with one tab per repository.
+`foreach` uses one local Rex session per batch and one tab per worktree, with the agent on the left and the command pane on the right.
+The command pane returns to its interactive shell after each command, with the output still available.
+Dashboard commands are entered at the pane's interactive shell prompt.
+Zsh panes report command completion and errors.
+Older panes report when the command has been sent.
 Pass repeatable `--repo` flags to `foreach` to create or reuse worktrees in those repositories before launching the jobs.
 Rex is the default orchestrator and can be selected explicitly with `--orchestrator rex`.
 The agent flags are `--antigravity`, `--claude`, `--codex`, `--grok`, `--muse`, and `--pi`.
-Press `q` or Escape to detach, Ctrl+C to send SIGINT, or `t` to send SIGTERM to running jobs.
-The Rex session stays open for you to inspect the output or continue an agent conversation.
+Run `foreach <name>` in a terminal to open the dashboard before submitting any jobs.
+The dashboard sends plain input to the agents and submits input starting with `!` to the worktrees' interactive shells.
+Choose an agent on the first prompt if the batch has no active agent and no agent flag was passed.
+Follow-up prompts go to the live conversations, and a prompt starts a new conversation in the same pane after an agent exits.
+When upgrading a batch with separate sessions, the dashboard can adopt the live agent session and leaves the older command session available for its output.
+The composer starts in Insert mode.
+Press Enter to submit, Alt+Enter to insert a newline, or Escape to enter Normal mode.
+Normal mode supports `h/j/k/l`, `w/b/e`, `0/$`, `gg/G`, and `x`.
+Press `i` or `a` to return to Insert mode.
+Press Tab to switch to the worktree list, Space to toggle the highlighted worktree, `a` to enable all, or `x` to disable all.
+All worktrees start enabled, and each submission goes to the worktrees enabled at the time.
+Press `q` in Normal mode or in the worktree list to close the dashboard.
+Ctrl+C interrupts running jobs.
+Press `t` in the worktree list to send SIGTERM to jobs that Timber launched directly.
 
 ## Typical Flow
 

@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -20,19 +24,23 @@ import (
 
 const pollInterval = time.Second
 
-// Run launches a dedicated Rex session and monitors it until all jobs exit or
-// the user detaches. The session stays open so job output remains available.
-func Run(ctx context.Context, command Command, name string, members []timber.WorktreeRef, arguments []string, input io.Reader, output io.Writer) error {
-	run, err := startRex(ctx, command, name, members, arguments)
+// Run dispatches jobs to a dedicated Rex session. An interactive caller can
+// submit more jobs from the dashboard until they leave it.
+func Run(ctx context.Context, command Command, root, name string, members []timber.WorktreeRef, task Task, input io.Reader, output io.Writer) error {
+	run, err := initialRun(ctx, command, root, name, members, task, input)
 	if err != nil {
 		return err
 	}
+	defer func() { cleanResults(run.results) }()
 	if sig, ok := process.InterruptSignal(ctx); ok {
 		return run.forwardInterrupt(ctx, run.jobs, sig)
 	}
-	jobs, detached, watchErr := watch(ctx, run, input, output)
+	dispatch := func(ctx context.Context, targets []timber.WorktreeRef, next Task) (rexRun, error) {
+		return startRex(ctx, command, root, name, targets, next)
+	}
+	run, detached, watchErr := watch(ctx, run, batchLabel(name), members, task.Agent, dispatch, input, output)
 	if sig, ok := process.InterruptSignal(ctx); ok {
-		return run.forwardInterrupt(ctx, jobs, sig)
+		return run.forwardInterrupt(ctx, run.jobs, sig)
 	}
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
@@ -44,25 +52,64 @@ func Run(ctx context.Context, command Command, name string, members []timber.Wor
 		_, err := fmt.Fprintln(output, "Detached from Rex session")
 		return err
 	}
-	_, err = fmt.Fprintln(output, renderJobs(jobs))
-	return errors.Join(jobFailures(jobs), err)
+	if len(run.jobs) == 0 {
+		return nil
+	}
+	_, err = fmt.Fprintln(output, renderJobs(run.jobs))
+	return errors.Join(jobFailures(run.jobs), err)
 }
 
-func watch(ctx context.Context, run rexRun, input io.Reader, output io.Writer) ([]job, bool, error) {
-	if !pending(run.jobs) || !terminal.IsInteractive(input) {
-		return watchText(ctx, run), false, nil
+func initialRun(ctx context.Context, command Command, root, name string, members []timber.WorktreeRef, task Task, input io.Reader) (rexRun, error) {
+	if !task.empty() {
+		return startRex(ctx, command, root, name, members, task)
+	}
+	if !terminal.IsInteractive(input) {
+		return rexRun{}, errors.New("foreach dashboard requires a terminal; pass a command or an agent prompt for redirected input")
+	}
+	return rexRun{command: command}, nil
+}
+
+func watch(ctx context.Context, run rexRun, label string, members []timber.WorktreeRef, agent string, dispatch func(context.Context, []timber.WorktreeRef, Task) (rexRun, error), input io.Reader, output io.Writer) (rexRun, bool, error) {
+	if !terminal.IsInteractive(input) {
+		run.jobs = watchText(ctx, run)
+		return run, false, nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	editor := textarea.New()
+	editor.SetHeight(3)
+	editor.CharLimit = 0
+	editor.ShowLineNumbers = false
+	editor.Prompt = "> "
+	editor.Placeholder = "Prompt or !command"
+	if agent != "" {
+		editor.Placeholder = "Prompt for " + agent + " or !command"
 	}
 	screen := new(monitor{
-		run:   run,
-		ctx:   ctx,
-		jobs:  run.jobs,
-		table: viewport.New(viewport.WithWidth(80), viewport.WithHeight(20)),
+		run:       run,
+		label:     label,
+		members:   members,
+		selection: worktreeSelection{disabled: make(map[string]bool)},
+		ctx:       ctx,
+		agent:     agent,
+		dispatch:  dispatch,
+		editor:    editor,
+		table:     viewport.New(viewport.WithWidth(80), viewport.WithHeight(20)),
 	})
-	model, err := tea.NewProgram(screen, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(input), tea.WithOutput(output)).Run()
-	if final, ok := model.(*monitor); ok {
-		return final.jobs, final.detached, err
+	screen.run.jobs = dashboardJobs(run.jobs, nil)
+	for _, member := range members {
+		screen.rows = append(screen.rows, worktreeStatus{repo: member.Repo, agent: paneStatus{state: "idle"}, command: paneStatus{state: "idle"}})
 	}
-	return run.jobs, false, err
+	_, err := tea.NewProgram(screen, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(input), tea.WithOutput(output)).Run()
+	cancel()
+	if screen.inflight != nil {
+		<-screen.inflight.done
+		screen.accept(screen.inflight.message)
+	}
+	for _, previous := range screen.previous {
+		cleanResults(previous)
+	}
+	return screen.run, screen.detached, err
 }
 
 func watchText(ctx context.Context, run rexRun) []job {
@@ -83,78 +130,438 @@ func watchText(ctx context.Context, run rexRun) []job {
 
 type monitor struct {
 	run       rexRun
+	label     string
+	members   []timber.WorktreeRef
+	selection worktreeSelection
+	rows      []worktreeStatus
 	ctx       context.Context
-	jobs      []job
+	agent     string
+	dispatch  func(context.Context, []timber.WorktreeRef, Task) (rexRun, error)
+	editor    textarea.Model
+	mode      promptMode
 	table     viewport.Model
-	signalErr error
+	notice    string
+	round     int
+	inflight  *submission
 	detached  bool
+	previous  []string
+	choosing  bool
+	choice    int
 }
 
 type (
-	jobsMessage   []job
-	signalMessage struct{ err error }
+	jobsMessage struct {
+		round   int
+		jobs    []job
+		rows    []worktreeStatus
+		session string
+		err     error
+	}
+	refreshMessage  struct{ round int }
+	signalMessage   struct{ err error }
+	dispatchMessage struct {
+		run rexRun
+		err error
+	}
 )
 
+type submission struct {
+	done    chan struct{}
+	message dispatchMessage
+}
+
 func (m *monitor) Init() tea.Cmd {
-	return m.refresh()
+	return tea.Batch(m.editor.Focus(), m.refresh())
 }
 
 func (m *monitor) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
 	case tea.KeyPressMsg:
-		switch message.String() {
-		case "q", "esc":
-			m.detached = true
-			return m, tea.Quit
-		case "ctrl+c":
-			return m, m.send(syscall.SIGINT)
-		case "t":
-			return m, m.send(syscall.SIGTERM)
-		}
+		return m, m.key(message)
 	case tea.WindowSizeMsg:
 		m.table.SetWidth(message.Width)
-		m.table.SetHeight(max(1, message.Height-4))
+		m.table.SetHeight(max(1, message.Height-9))
+		m.editor.SetWidth(message.Width)
 	case jobsMessage:
-		m.jobs = message
-		if !pending(m.jobs) {
-			return m, tea.Quit
-		}
-		return m, tea.Tick(pollInterval, func(time.Time) tea.Msg { return refreshMessage{} })
+		return m, m.updateJobs(message)
 	case refreshMessage:
+		if message.round == m.round {
+			return m, m.refresh()
+		}
+	case dispatchMessage:
+		m.accept(message)
 		return m, m.refresh()
 	case signalMessage:
-		m.signalErr = message.err
+		if message.err != nil {
+			m.notice = message.err.Error()
+		}
 		return m, nil
 	}
-	var command tea.Cmd
-	m.table, command = m.table.Update(message)
-	return m, command
+	return m, m.updateInput(message)
 }
 
 func (m *monitor) View() tea.View {
-	m.table.SetContent(renderJobs(m.jobs))
-	footer := "q/esc detach   ctrl+c interrupt   t terminate"
-	if m.signalErr != nil {
-		footer += "\n" + display.WarningStyle.Render(ansi.Strip(m.signalErr.Error()))
+	m.table.SetContent(renderWorktrees(m.rows, m.run.jobs, m.selection, !m.editor.Focused()))
+	footer := "↑/↓ move   space toggle   a enable all   x disable all   tab edit   q detach"
+	if m.editor.Focused() {
+		footer = "INSERT   esc normal   enter submit   alt+enter newline   tab worktrees"
+		if m.mode.normal {
+			footer = "NORMAL   i insert   enter submit   tab worktrees   q detach"
+		}
 	}
-	view := tea.NewView("Rex session\n\n" + m.table.View() + "\n" + footer)
+	if m.notice != "" {
+		footer += "\n" + display.WarningStyle.Render(ansi.Strip(m.notice))
+	}
+	input := m.editor.View()
+	if m.choosing {
+		input = agentPicker(m.choice)
+		footer = "↑/↓ choose agent   enter send   esc cancel"
+	}
+	title := strings.TrimSuffix(m.label, batchLabelSuffix)
+	view := tea.NewView(title + "\n\n" + m.table.View() + "\n" + input + "\n" + footer)
 	view.AltScreen = true
 	return view
 }
 
-func (m *monitor) refresh() tea.Cmd {
-	jobs := m.jobs
-	return func() tea.Msg { return jobsMessage(m.run.refresh(m.ctx, jobs)) }
+func (m *monitor) accept(message dispatchMessage) {
+	m.inflight = nil
+	m.notice = ""
+	if message.err != nil {
+		m.notice = message.err.Error()
+		return
+	}
+	message.run.jobs = mergeDashboardJobs(message.run.jobs, m.run.jobs)
+	if m.run.results != "" {
+		m.previous = append(m.previous, m.run.results)
+	}
+	m.run = message.run
+	m.cleanFinishedResults()
+	m.editor.Reset()
+	m.mode.goTop = false
 }
 
-func (m *monitor) send(sig syscall.Signal) tea.Cmd {
-	jobs := m.jobs
-	return func() tea.Msg {
-		return signalMessage{err: m.run.signal(m.ctx, jobs, sig)}
+func (m *monitor) cleanFinishedResults() {
+	active := make(map[string]bool)
+	for _, item := range m.run.jobs {
+		if !item.done {
+			active[filepath.Dir(item.result)] = true
+		}
+	}
+	m.previous = slices.DeleteFunc(m.previous, func(directory string) bool {
+		if active[directory] {
+			return false
+		}
+		cleanResults(directory)
+		return true
+	})
+}
+
+func (m *monitor) detach() tea.Cmd {
+	m.detached = pending(m.run.jobs) || m.submitting()
+	return tea.Quit
+}
+
+func (m *monitor) key(key tea.KeyPressMsg) tea.Cmd {
+	if m.choosing {
+		return m.keyPicker(key)
+	}
+	switch key.String() {
+	case "tab":
+		m.mode.goTop = false
+		if m.editor.Focused() {
+			m.editor.Blur()
+			return nil
+		}
+		return m.editor.Focus()
+	case "ctrl+c":
+		return m.send(syscall.SIGINT)
+	}
+	if m.editor.Focused() {
+		return m.keyInput(key)
+	}
+	return m.keySelection(key)
+}
+
+func (m *monitor) keyInput(key tea.KeyPressMsg) tea.Cmd {
+	switch key.String() {
+	case "esc":
+		return m.mode.escape(&m.editor)
+	case "alt+enter":
+		if m.mode.normal {
+			return nil
+		}
+		if !m.submitting() {
+			m.editor.InsertString("\n")
+		}
+		return nil
+	case "enter":
+		return m.submit()
+	}
+	if m.mode.normal {
+		return m.keyNormal(key)
+	}
+	return m.updateInput(key)
+}
+
+func (m *monitor) keyNormal(key tea.KeyPressMsg) tea.Cmd {
+	if key.String() == "q" {
+		return m.detach()
+	}
+	if m.submitting() {
+		return nil
+	}
+	return m.mode.edit(&m.editor, key.String())
+}
+
+func (m *monitor) keyPicker(key tea.KeyPressMsg) tea.Cmd {
+	agents := AgentNames()
+	switch key.String() {
+	case "esc":
+		m.choosing = false
+	case "up", "k":
+		m.choice = (m.choice + len(agents) - 1) % len(agents)
+	case "down", "j":
+		m.choice = (m.choice + 1) % len(agents)
+	case "enter":
+		m.choosing = false
+		m.setAgent(agents[m.choice])
+		return m.submit()
+	}
+	return nil
+}
+
+func (m *monitor) keySelection(key tea.KeyPressMsg) tea.Cmd {
+	switch key.String() {
+	case "q", "esc":
+		return m.detach()
+	case "enter":
+		return m.editor.Focus()
+	case "t":
+		return m.send(syscall.SIGTERM)
+	case "up", "k":
+		m.moveSelection(-1)
+	case "down", "j":
+		m.moveSelection(1)
+	case "space":
+		m.selection.toggle(m.members[m.selection.cursor].Repo)
+	case "a":
+		m.selection.setAll(m.members, true)
+	case "x":
+		m.selection.setAll(m.members, false)
+	}
+	return nil
+}
+
+func (m *monitor) moveSelection(delta int) {
+	m.selection.cursor = min(len(m.members)-1, max(0, m.selection.cursor+delta))
+	line := 3 + m.selection.cursor*2
+	if line < m.table.YOffset() {
+		m.table.SetYOffset(line)
+	} else if line >= m.table.YOffset()+m.table.Height() {
+		m.table.SetYOffset(line - m.table.Height() + 1)
 	}
 }
 
-type refreshMessage struct{}
+func (m *monitor) refresh() tea.Cmd {
+	run, round, ctx, members, label := m.run, m.round, m.ctx, m.members, m.label
+	return func() tea.Msg {
+		jobs := run.refresh(ctx, run.jobs)
+		rows, session, err := readDashboard(ctx, run, label, members)
+		return jobsMessage{round: round, jobs: jobs, rows: rows, session: session, err: err}
+	}
+}
+
+func (m *monitor) send(sig syscall.Signal) tea.Cmd {
+	run, ctx := m.run, m.ctx
+	return func() tea.Msg {
+		return signalMessage{err: run.signal(ctx, run.jobs, sig)}
+	}
+}
+
+func (m *monitor) setAgent(agent string) {
+	m.agent = agent
+	m.editor.Placeholder = "Prompt for " + agent + " or !command"
+}
+
+func (m *monitor) submit() tea.Cmd {
+	if m.submitting() {
+		return nil
+	}
+	text := m.editor.Value()
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	task, err := inputTask(text, m.agent)
+	if err != nil {
+		m.notice = err.Error()
+		return nil
+	}
+	targets := m.selection.targets(m.members)
+	if len(targets) == 0 {
+		m.notice = "Enable at least one worktree"
+		return nil
+	}
+	if task.empty() {
+		m.choosing = true
+		return nil
+	}
+	return m.submitTask(task, targets)
+}
+
+func (m *monitor) submitTask(task Task, targets []timber.WorktreeRef) tea.Cmd {
+	if task.Agent == "" && commandsPending(m.run.jobs, targets) {
+		m.notice = "Wait for the current commands to finish"
+		return nil
+	}
+	m.round++
+	m.notice = "Submitting to Rex…"
+	request := new(submission{done: make(chan struct{})})
+	m.inflight = request
+	ctx, dispatch := m.ctx, m.dispatch
+	go func() {
+		run, err := dispatch(ctx, targets, task)
+		request.message = dispatchMessage{run: run, err: err}
+		close(request.done)
+	}()
+	return func() tea.Msg {
+		<-request.done
+		return request.message
+	}
+}
+
+func (m *monitor) submitting() bool {
+	return m.inflight != nil
+}
+
+func (m *monitor) updateInput(message tea.Msg) tea.Cmd {
+	var command tea.Cmd
+	if m.editor.Focused() {
+		if m.inflight != nil {
+			return nil
+		}
+		if m.mode.normal {
+			if _, paste := message.(tea.PasteMsg); paste {
+				return nil
+			}
+		}
+		m.editor, command = m.editor.Update(message)
+	} else {
+		m.table, command = m.table.Update(message)
+	}
+	return command
+}
+
+func (m *monitor) updateJobs(message jobsMessage) tea.Cmd {
+	if message.round != m.round {
+		return nil
+	}
+	m.run.jobs = message.jobs
+	m.cleanFinishedResults()
+	if message.err != nil {
+		m.notice = message.err.Error()
+	} else {
+		m.rows, m.run.session = message.rows, message.session
+		if m.agent == "" {
+			if name := attachedAgent(m.rows); name != "" {
+				m.setAgent(name)
+			}
+		}
+	}
+	return tea.Tick(pollInterval, func(time.Time) tea.Msg { return refreshMessage{round: message.round} })
+}
+
+func inputTask(text, agent string) (Task, error) {
+	if command, ok := strings.CutPrefix(text, "!"); ok {
+		if strings.TrimSpace(command) == "" {
+			return Task{}, errors.New("enter a shell command after the ! prefix")
+		}
+		return Task{Shell: command}, nil
+	}
+	return Task{Agent: agent, Prompt: text}, nil
+}
+
+func agentPicker(selected int) string {
+	choices := AgentNames()
+	choices[selected] = "[" + choices[selected] + "]"
+	return "Choose agent  " + strings.Join(choices, "  ")
+}
+
+func readDashboard(ctx context.Context, run rexRun, label string, members []timber.WorktreeRef) ([]worktreeStatus, string, error) {
+	if run.session == "" {
+		session, err := locateBatchSession(ctx, run, label, "")
+		if err != nil {
+			return nil, "", err
+		}
+		run.session = session.id
+		if session.legacy {
+			rows, err := observeWorktrees(ctx, run, members, session.agents)
+			return rows, "", err
+		}
+	}
+	rows, err := observeWorktrees(ctx, run, members, nil)
+	return rows, run.session, err
+}
+
+func attachedAgent(rows []worktreeStatus) string {
+	var name string
+	for _, row := range rows {
+		if row.agent.agent == "" {
+			continue
+		}
+		if name == "" {
+			name = row.agent.agent
+			continue
+		}
+		if name != row.agent.agent {
+			return ""
+		}
+	}
+	return name
+}
+
+func commandsPending(jobs []job, targets []timber.WorktreeRef) bool {
+	for _, item := range jobs {
+		if item.agent {
+			continue
+		}
+		if item.done {
+			continue
+		}
+		if slices.ContainsFunc(targets, func(target timber.WorktreeRef) bool { return target.Repo == item.repo }) {
+			return true
+		}
+	}
+	return false
+}
+
+func dashboardJobs(jobs, previous []job) []job {
+	previousJobs := make(map[string]job)
+	for _, item := range previous {
+		previousJobs[item.block] = item
+	}
+	for i := range jobs {
+		item := &jobs[i]
+		if !item.agent {
+			continue
+		}
+		if item.block != "" && !item.ownsWorker() {
+			if old, ok := previousJobs[item.block]; ok {
+				item.socket, item.result, item.done = old.socket, old.result, old.done
+			}
+		}
+	}
+	return jobs
+}
+
+func mergeDashboardJobs(jobs, previous []job) []job {
+	jobs = dashboardJobs(jobs, previous)
+	for _, old := range previous {
+		if !slices.ContainsFunc(jobs, old.sameLane) {
+			jobs = append(jobs, old)
+		}
+	}
+	return jobs
+}
 
 func renderJobs(jobs []job) string {
 	table := display.NewOutputTable("Repo", "Status", "Error Details").BorderRow(true)
@@ -162,6 +569,8 @@ func renderJobs(jobs []job) string {
 		status, detail := "working", "none"
 		if item.err != nil {
 			status, detail = display.WarningStyle.Render("error"), ansi.Strip(item.err.Error())
+		} else if item.sent {
+			status = display.StatusStyle.Render("sent")
 		} else if item.done {
 			status = display.StatusStyle.Render("done")
 		}
