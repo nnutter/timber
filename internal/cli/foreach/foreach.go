@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -36,7 +37,7 @@ func New(deps Dependencies) *cobra.Command {
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: deps.Complete,
 	})
-	command.Flags().StringVar(&orchestrator, "orchestrator", "rex", "Orchestrator (rex or herdr)")
+	command.Flags().StringVar(&orchestrator, "orchestrator", "auto", "Orchestrator (auto, rex, or herdr). Auto prefers rex on PATH")
 	command.Flags().StringArrayVar(&repos, "repo", nil, "Create or reuse the named worktree in this repository (repeatable)")
 	if err := command.RegisterFlagCompletionFunc("repo", deps.CompleteRepo); err != nil {
 		panic(err)
@@ -46,18 +47,33 @@ func New(deps Dependencies) *cobra.Command {
 	}
 	command.MarkFlagsMutuallyExclusive(agents...)
 	command.RunE = func(command *cobra.Command, args []string) error {
-		switch orchestrator {
-		case "rex", "herdr":
-		default:
-			return fmt.Errorf("unknown orchestrator %q (available: rex, herdr)", orchestrator)
-		}
 		task, err := taskFromArgs(command, args)
 		if err != nil {
 			return err
 		}
-		return run(command, deps, args[0], orchestrator, repos, task)
+		selected, err := selectOrchestrator(orchestrator)
+		if err != nil {
+			return err
+		}
+		return run(command, deps, args[0], selected, repos, task)
 	}
 	return command
+}
+
+func selectOrchestrator(requested string) (string, error) {
+	switch requested {
+	case "rex", "herdr":
+		return requested, nil
+	case "auto":
+		for _, name := range []string{"rex", "herdr"} {
+			if _, err := exec.LookPath(name); err == nil {
+				return name, nil
+			}
+		}
+		return "", errors.New("foreach requires rex or herdr on PATH")
+	default:
+		return "", fmt.Errorf("unknown orchestrator %q (available: auto, rex, herdr)", requested)
+	}
 }
 
 func run(command *cobra.Command, deps Dependencies, raw, orchestrator string, repos []string, task batch.Task) error {

@@ -464,7 +464,8 @@ Dashboard commands are entered at the pane's interactive shell prompt.
 Zsh panes report command completion and errors.
 Older panes report when the command has been sent.
 Pass repeatable `--repo` flags to `foreach` to create or reuse worktrees in those repositories before launching the jobs.
-Rex is the default orchestrator and can be selected explicitly with `--orchestrator rex`.
+Timber selects the first available orchestrator on `PATH`, checking Rex before Herdr.
+Use `--orchestrator rex` or `--orchestrator herdr` to select one explicitly.
 From a running Herdr session, use `timber foreach tool-updates --orchestrator herdr` to open the dashboard for its batch workspace.
 The agent flags are `--antigravity`, `--claude`, `--codex`, `--grok`, `--muse`, and `--pi`.
 Run `foreach <name>` in a terminal to open the dashboard before submitting any jobs.
