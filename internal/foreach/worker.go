@@ -65,7 +65,7 @@ func recordResult(path string, jobErr error) error {
 
 func runJob(directory, socket, statusID string, arguments []string, input io.Reader, output, diagnostic io.Writer) error {
 	command := terminalCommand(directory, arguments, input, output, diagnostic)
-	return runWorkerCommand(command, socket, statusID, output)
+	return runWorkerCommand(command, socket, func() { reportStatus(output, statusID, "working", "") })
 }
 
 func terminalCommand(directory string, arguments []string, input io.Reader, output, diagnostic io.Writer) *exec.Cmd {
@@ -74,7 +74,7 @@ func terminalCommand(directory string, arguments []string, input io.Reader, outp
 	return command
 }
 
-func runWorkerCommand(command *exec.Cmd, socket, statusID string, output io.Writer) error {
+func runWorkerCommand(command *exec.Cmd, socket string, started func()) error {
 	if err := os.Mkdir(filepath.Dir(socket), 0o700); err != nil {
 		return fmt.Errorf("create signal directory: %w", err)
 	}
@@ -91,7 +91,7 @@ func runWorkerCommand(command *exec.Cmd, socket, statusID string, output io.Writ
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", command.Args[0], err)
 	}
-	reportStatus(output, statusID, "working", "")
+	started()
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)

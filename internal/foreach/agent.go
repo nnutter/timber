@@ -25,7 +25,7 @@ func agentStatusID(agent, directory string) string {
 	return fmt.Sprintf("timber-agent-%x", digest[:9])
 }
 
-func lockRexSession(ctx context.Context, root, label string) (*os.File, error) {
+func lockBatchSession(ctx context.Context, root, label string) (*os.File, error) {
 	path := filepath.Join(root, fmt.Sprintf(".timber-foreach-%x.lock", sha256.Sum256([]byte(label))))
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -39,7 +39,7 @@ func lockRexSession(ctx context.Context, root, label string) (*os.File, error) {
 			return file, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errors.Join(fmt.Errorf("lock foreach Rex session: %w", err), file.Close())
+			return nil, errors.Join(fmt.Errorf("lock foreach batch: %w", err), file.Close())
 		}
 		select {
 		case <-ctx.Done():
@@ -49,10 +49,40 @@ func lockRexSession(ctx context.Context, root, label string) (*os.File, error) {
 	}
 }
 
-func findAgents(ctx context.Context, r rexRun) (map[string]string, error) {
+func findAgents(ctx context.Context, r batchRun) (map[string]string, error) {
+	blocks, err := agentCandidates(ctx, r)
+	if err != nil {
+		return nil, err
+	}
 	active := make(map[string]string)
+	for _, block := range blocks {
+		id, err := activeAgent(ctx, r, block)
+		if err != nil {
+			return nil, err
+		}
+		if id == "" {
+			continue
+		}
+		if other := active[id]; other != "" {
+			return nil, fmt.Errorf("multiple live agents in terminals %s and %s", other, block)
+		}
+		active[id] = block
+	}
+	return active, nil
+}
+
+func agentCandidates(ctx context.Context, r batchRun) ([]string, error) {
 	if r.session == "" {
-		return active, nil
+		return nil, nil
+	}
+	var candidates []string
+	if r.herdr.active() {
+		for _, panes := range r.panes {
+			if panes.agent != "" {
+				candidates = append(candidates, panes.agent)
+			}
+		}
+		return candidates, nil
 	}
 	var layout struct {
 		Blocks []struct {
@@ -64,25 +94,14 @@ func findAgents(ctx context.Context, r rexRun) (map[string]string, error) {
 		return nil, err
 	}
 	for _, block := range layout.Blocks {
-		if block.Creator != "com.superlogical.terminal" {
-			continue
+		if block.Creator == "com.superlogical.terminal" {
+			candidates = append(candidates, block.ID)
 		}
-		id, err := activeAgent(ctx, r, block.ID)
-		if err != nil {
-			return nil, err
-		}
-		if id == "" {
-			continue
-		}
-		if other := active[id]; other != "" {
-			return nil, fmt.Errorf("multiple live agents in Rex blocks %s and %s", other, block.ID)
-		}
-		active[id] = block.ID
 	}
-	return active, nil
+	return candidates, nil
 }
 
-func activeAgent(ctx context.Context, r rexRun, block string) (string, error) {
+func activeAgent(ctx context.Context, r batchRun, block string) (string, error) {
 	statuses, err := r.statuses(ctx, block)
 	if err != nil {
 		return "", err
@@ -92,7 +111,7 @@ func activeAgent(ctx context.Context, r rexRun, block string) (string, error) {
 			continue
 		}
 		var process terminalProcess
-		if err := r.blockCall(ctx, block, &process, "process"); err != nil {
+		if err := r.process(ctx, block, &process); err != nil {
 			return "", err
 		}
 		if process.running() {
@@ -104,7 +123,7 @@ func activeAgent(ctx context.Context, r rexRun, block string) (string, error) {
 }
 
 // Wait until the worker advertises its worktree before unlocking the session.
-func waitForWorker(ctx context.Context, r rexRun, block, statusID string) error {
+func waitForWorker(ctx context.Context, r batchRun, block, statusID string) error {
 	ticks := time.Tick(50 * time.Millisecond)
 	for {
 		statuses, err := r.statuses(ctx, block)
@@ -117,7 +136,7 @@ func waitForWorker(ctx context.Context, r rexRun, block, statusID string) error 
 			}
 		}
 		var process terminalProcess
-		if err := r.blockCall(ctx, block, &process, "process"); err != nil {
+		if err := r.process(ctx, block, &process); err != nil {
 			return err
 		}
 		if process.LastExit != nil {
@@ -131,7 +150,7 @@ func waitForWorker(ctx context.Context, r rexRun, block, statusID string) error 
 	}
 }
 
-func pasteTerminalInput(ctx context.Context, r rexRun, block, prompt string) (string, error) {
+func validateTerminalInput(prompt string) (string, error) {
 	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
 	for _, char := range prompt {
 		switch char {
@@ -141,6 +160,14 @@ func pasteTerminalInput(ctx context.Context, r rexRun, block, prompt string) (st
 		if unicode.IsControl(char) {
 			return "", errors.New("terminal input contains control characters")
 		}
+	}
+	return prompt, nil
+}
+
+func pasteTerminalInput(ctx context.Context, r batchRun, block, prompt string) (string, error) {
+	prompt, err := validateTerminalInput(prompt)
+	if err != nil {
+		return "", err
 	}
 	var modes struct {
 		Modes []struct {
@@ -166,13 +193,20 @@ func pasteTerminalInput(ctx context.Context, r rexRun, block, prompt string) (st
 	return prompt, nil
 }
 
-func sendPrompt(ctx context.Context, r rexRun, block, prompt string) error {
+func sendPrompt(ctx context.Context, r batchRun, block, prompt string) error {
+	if r.herdr.active() {
+		prompt, err := validateTerminalInput(prompt)
+		if err != nil {
+			return err
+		}
+		return r.herdr.call(ctx, nil, "agent", "prompt", block, prompt)
+	}
 	prompt, err := pasteTerminalInput(ctx, r, block, prompt)
 	if err != nil {
 		return err
 	}
 	var process terminalProcess
-	if err := r.blockCall(ctx, block, &process, "process"); err != nil {
+	if err := r.process(ctx, block, &process); err != nil {
 		return err
 	}
 	if !process.running() {
@@ -181,7 +215,7 @@ func sendPrompt(ctx context.Context, r rexRun, block, prompt string) error {
 	return writeTerminalInput(ctx, r, block, prompt)
 }
 
-func writeTerminalInput(ctx context.Context, r rexRun, block, input string) error {
+func writeTerminalInput(ctx context.Context, r batchRun, block, input string) error {
 	args, err := json.Marshal(map[string]string{"data": input})
 	if err != nil {
 		return err
@@ -195,5 +229,5 @@ func writeTerminalInput(ctx context.Context, r rexRun, block, input string) erro
 	if result.Written != len(input) {
 		return fmt.Errorf("queued %d of %d input bytes in Rex", result.Written, len(input))
 	}
-	return r.call(ctx, nil, "send-key", "-s", r.session, "-b", block, "--autostart=false", "enter")
+	return r.sendKey(ctx, block, "enter")
 }

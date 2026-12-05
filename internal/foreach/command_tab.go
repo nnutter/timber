@@ -41,6 +41,7 @@ type commandTab struct {
 	shell      *os.Process
 	prompt     *shellPrompt
 	agent      bool
+	statusPath string
 	mu         sync.Mutex
 }
 
@@ -57,7 +58,7 @@ func (t *commandTab) accept(connection *net.UnixConn) {
 		return
 	}
 	if !t.mu.TryLock() {
-		_ = json.MarshalEncode(reply, "the Rex tab is still running a batch command")
+		_ = json.MarshalEncode(reply, "the tab is still running a batch command")
 		return
 	}
 	defer t.mu.Unlock()
@@ -79,7 +80,7 @@ func (t *commandTab) accept(connection *net.UnixConn) {
 
 func (t *commandTab) checkPrompt(reply *jsontext.Encoder) {
 	if !t.inlinePrompt() {
-		_ = json.MarshalEncode(reply, "the Rex shell is busy or has an unfinished command line")
+		_ = json.MarshalEncode(reply, "the shell is busy or has an unfinished command line")
 		return
 	}
 	_ = json.MarshalEncode(reply, "")
@@ -90,14 +91,14 @@ func (t *commandTab) execute(command tabCommand) error {
 		return errors.New("missing command arguments")
 	}
 	child := t.foreground(command.Arguments)
-	return runWorkerCommand(child, command.Signal, command.StatusID, t.output)
+	return runWorkerCommand(child, command.Signal, func() { t.report(command.StatusID, "working", "") })
 }
 
 func (t *commandTab) finish(command tabCommand, err error) {
 	if err != nil {
-		reportStatus(t.output, command.StatusID, "error", err.Error())
+		t.report(command.StatusID, "error", err.Error())
 	} else {
-		reportStatus(t.output, command.StatusID, "done", "")
+		t.report(command.StatusID, "done", "")
 	}
 	if err := recordResult(command.Result, err); err != nil && !errors.Is(err, os.ErrNotExist) {
 		_, _ = fmt.Fprintf(t.diagnostic, "record foreach command result: %v\n", err)
@@ -132,6 +133,16 @@ func (t *commandTab) prepare() (func() error, error) {
 		return nil, errors.New("the interactive shell could not start")
 	}
 	return t.suspendShell()
+}
+
+func (t *commandTab) report(id, state, message string) {
+	if t.statusPath == "" {
+		reportStatus(t.output, id, state, message)
+		return
+	}
+	if err := writeHerdrStatus(t.statusPath, id, state, message); err != nil {
+		_, _ = fmt.Fprintf(t.diagnostic, "record foreach pane status: %v\n", err)
+	}
 }
 
 func (t *commandTab) runPrepared(command tabCommand, restore func() error) {
@@ -200,7 +211,7 @@ func (t *commandTab) start(listener *net.UnixListener, first tabCommand) (*exec.
 }
 
 func (t *commandTab) startZsh(child *exec.Cmd, directory string, first tabCommand) (*exec.Cmd, error) {
-	prompt, err := startPromptShell(child, directory)
+	prompt, err := startPromptShell(child, directory, t.statusPath)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +219,7 @@ func (t *commandTab) startZsh(child *exec.Cmd, directory string, first tabComman
 	t.prompt = prompt
 	if prompt.query("q", 5*time.Second) {
 		if err := os.WriteFile(filepath.Join(directory, shellInputMarker), nil, 0o600); err != nil {
-			_, _ = fmt.Fprintf(t.diagnostic, "advertise Rex shell input: %v\n", err)
+			_, _ = fmt.Fprintf(t.diagnostic, "advertise shell input: %v\n", err)
 		}
 	}
 	if len(first.Arguments) == 0 {
@@ -228,10 +239,10 @@ func (t *commandTab) suspendShell() (func() error, error) {
 	fd := int(t.input.Fd())
 	group, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
 	if err != nil {
-		return nil, fmt.Errorf("check Rex terminal foreground: %w", err)
+		return nil, fmt.Errorf("check terminal foreground: %w", err)
 	}
 	if group != pid {
-		return nil, errors.New("the Rex tab is busy with an interactive command")
+		return nil, errors.New("the tab is busy with an interactive command")
 	}
 	state, err := term.GetState(fd)
 	if err != nil {
@@ -254,19 +265,22 @@ func (t *commandTab) suspendShell() (func() error, error) {
 	return restore, nil
 }
 
-// RunTab keeps a Rex pane available for subsequent commands or agents.
-func RunTab(ctx context.Context, directory, signalPath, resultPath, statusID string, agent bool, arguments []string, input io.Reader, output, diagnostic io.Writer) error {
+// RunTab keeps a pane available for subsequent commands or agents.
+func RunTab(ctx context.Context, directory, signalPath, resultPath, statusID, herdrTab string, agent bool, arguments []string, input io.Reader, output, diagnostic io.Writer) error {
 	file, ok := input.(*os.File)
 	if !ok {
-		return errors.New("a Rex command tab requires terminal input")
+		return errors.New("a command tab requires terminal input")
 	}
 	baseline, err := term.GetState(int(file.Fd()))
 	if err != nil {
-		return fmt.Errorf("read Rex terminal settings: %w", err)
+		return fmt.Errorf("read terminal settings: %w", err)
 	}
-	block := os.Getenv("REX_BLOCK")
+	block := herdrTab
 	if block == "" {
-		return errors.New("missing Rex terminal block ID")
+		block = os.Getenv("REX_BLOCK")
+	}
+	if block == "" {
+		return errors.New("missing foreach terminal ID")
 	}
 	listener, err := listenCommandTab(commandTabSocket(block))
 	if err != nil {
@@ -282,6 +296,9 @@ func RunTab(ctx context.Context, directory, signalPath, resultPath, statusID str
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP)
 	defer stop()
 	tab := new(commandTab{directory: directory, input: file, output: output, diagnostic: diagnostic, baseline: baseline, agent: agent})
+	if herdrTab != "" {
+		tab.statusPath = filepath.Join(filepath.Dir(listener.Addr().String()), "status")
+	}
 	defer func() {
 		if tab.prompt != nil {
 			tab.prompt.close()
@@ -372,15 +389,15 @@ func checkTabSocketDirectory(path string) error {
 	return nil
 }
 
-func waitForCommandTab(ctx context.Context, run rexRun, block string) error {
+func waitForCommandTab(ctx context.Context, run batchRun, block string) error {
 	ticks := time.Tick(50 * time.Millisecond)
-	path := commandTabSocket(block)
+	path := commandTabSocket(run.tabKey(block))
 	for {
 		if _, err := os.Stat(path); err == nil {
 			return nil
 		}
 		var process terminalProcess
-		if err := run.blockCall(ctx, block, &process, "process"); err != nil {
+		if err := run.process(ctx, block, &process); err != nil {
 			return err
 		}
 		if process.LastExit != nil {
