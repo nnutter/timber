@@ -194,6 +194,9 @@ func pasteTerminalInput(ctx context.Context, r batchRun, block, prompt string) (
 }
 
 func sendPrompt(ctx context.Context, r batchRun, block, prompt string) error {
+	if r.herdr.desktop != nil {
+		return r.herdr.runInput(ctx, block, prompt)
+	}
 	if r.herdr.active() {
 		prompt, err := validateTerminalInput(prompt)
 		if err != nil {

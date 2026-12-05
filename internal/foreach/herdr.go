@@ -22,59 +22,15 @@ import (
 type herdrClient struct {
 	command Command
 	socket  string
+	desktop *herdrDesktop
 }
 
-type herdrWorkspace struct {
-	ID    string `json:"workspace_id"`
-	Label string `json:"label"`
+func (h herdrClient) active() bool {
+	if h.desktop != nil {
+		return true
+	}
+	return h.socket != ""
 }
-
-type herdrTab struct {
-	ID    string `json:"tab_id"`
-	Label string `json:"label"`
-}
-
-type herdrPane struct {
-	ID          string `json:"pane_id"`
-	Tab         string `json:"tab_id"`
-	Label       string `json:"label"`
-	Agent       string `json:"agent"`
-	AgentStatus string `json:"agent_status"`
-}
-
-func newHerdrClient(ctx context.Context, command Command) (herdrClient, error) {
-	for _, entry := range command(ctx, "herdr").Environ() {
-		socket, ok := strings.CutPrefix(entry, "HERDR_SOCKET_PATH=")
-		if !ok {
-			continue
-		}
-		if socket != "" {
-			return herdrClient{command: command, socket: socket}, nil
-		}
-	}
-	client := herdrClient{command: command}
-	raw, err := client.output(ctx, "status", "server", "--json")
-	if err != nil {
-		return herdrClient{}, err
-	}
-	var status struct {
-		Running bool   `json:"running"`
-		Socket  string `json:"socket"`
-	}
-	if err := json.Unmarshal(raw, &status); err != nil {
-		return herdrClient{}, fmt.Errorf("decode herdr server status: %w", err)
-	}
-	if !status.Running {
-		return herdrClient{}, errors.New("no Herdr server is running at the default socket (set HERDR_SOCKET_PATH to use another session)")
-	}
-	if status.Socket == "" {
-		return herdrClient{}, errors.New("missing socket path in Herdr server status")
-	}
-	client.socket = status.Socket
-	return client, nil
-}
-
-func (h herdrClient) active() bool { return h.socket != "" }
 
 func (h herdrClient) call(ctx context.Context, result any, group, action string, args ...string) error {
 	raw, err := h.output(ctx, group, action, args...)
@@ -103,7 +59,31 @@ func (h herdrClient) checkPrompt(ctx context.Context, block string) error {
 	return errors.New("finish or clear the command line in the Herdr pane before sending a command")
 }
 
+func (h herdrClient) defaultSocket(ctx context.Context) (string, error) {
+	raw, err := h.output(ctx, "status", "server", "--json")
+	if err != nil {
+		return "", err
+	}
+	var status struct {
+		Running bool   `json:"running"`
+		Socket  string `json:"socket"`
+	}
+	if err := json.Unmarshal(raw, &status); err != nil {
+		return "", fmt.Errorf("decode herdr server status: %w", err)
+	}
+	if !status.Running {
+		return "", errors.New("no Herdr TUI server is running at the selected socket")
+	}
+	if status.Socket == "" {
+		return "", errors.New("missing socket path in Herdr server status")
+	}
+	return status.Socket, nil
+}
+
 func (h herdrClient) findWorkspace(ctx context.Context, label string) (string, error) {
+	if h.desktop != nil {
+		return h.desktop.findSpace(ctx, label)
+	}
 	var listing struct {
 		Workspaces []herdrWorkspace `json:"workspaces"`
 	}
@@ -124,6 +104,13 @@ func (h herdrClient) findWorkspace(ctx context.Context, label string) (string, e
 }
 
 func (h herdrClient) observeAgent(ctx context.Context, block, name string) paneStatus {
+	if h.desktop != nil {
+		terminal, err := h.desktop.terminal(ctx, block)
+		if err != nil {
+			return paneStatus{state: "unknown", agent: name}
+		}
+		return paneStatus{state: cmp.Or(string(terminal.Status), "running"), agent: name}
+	}
 	var response struct {
 		Pane herdrPane `json:"pane"`
 	}
@@ -151,6 +138,19 @@ func (h herdrClient) output(ctx context.Context, group, action string, args ...s
 }
 
 func (h herdrClient) process(ctx context.Context, block string, process *terminalProcess) error {
+	if h.desktop != nil {
+		terminal, err := h.desktop.terminal(ctx, block)
+		if err != nil {
+			return err
+		}
+		if terminal.State == "live" {
+			process.Child = new(terminalProcessInfo{PID: terminal.PID})
+		} else {
+			process.LastExit = new(terminalExit{Code: terminal.Exit})
+		}
+		process.Foreground = terminal.Foreground
+		return nil
+	}
 	var response struct {
 		Process struct {
 			ShellPID   int                   `json:"shell_pid"`
@@ -178,6 +178,9 @@ func (h herdrClient) runInput(ctx context.Context, block, input string) error {
 	if err != nil {
 		return err
 	}
+	if h.desktop != nil {
+		return h.desktop.decode(ctx, nil, h.desktop.core, "send", block, "--", input)
+	}
 	return h.call(ctx, nil, "pane", "run", block, input)
 }
 
@@ -196,7 +199,19 @@ func (h herdrClient) waitForPrompt(ctx context.Context, pane string) error {
 	}
 }
 
+func (h herdrClient) withDesktop(ctx context.Context) (herdrClient, error) {
+	desktop, err := newHerdrDesktop(ctx, h.command)
+	if err != nil {
+		return herdrClient{}, err
+	}
+	h.desktop = desktop
+	return h, nil
+}
+
 func (h herdrClient) worktreePanes(ctx context.Context, workspace string) (map[string]worktreePanes, error) {
+	if h.desktop != nil {
+		return h.desktop.worktreePanes(ctx, workspace)
+	}
 	var tabs struct {
 		Tabs []herdrTab `json:"tabs"`
 	}
@@ -227,7 +242,57 @@ func (h herdrClient) worktreePanes(ctx context.Context, workspace string) (map[s
 	return byRepo, nil
 }
 
+type herdrWorkspace struct {
+	ID    string `json:"workspace_id"`
+	Label string `json:"label"`
+}
+
+type herdrTab struct {
+	ID    string `json:"tab_id"`
+	Label string `json:"label"`
+}
+
+type herdrPane struct {
+	ID          string `json:"pane_id"`
+	Tab         string `json:"tab_id"`
+	Label       string `json:"label"`
+	Agent       string `json:"agent"`
+	AgentStatus string `json:"agent_status"`
+}
+
+func newHerdrClient(ctx context.Context, command Command) (herdrClient, error) {
+	environment := command(ctx, "herdr").Environ()
+	client := herdrClient{command: command, socket: environmentValue(environment, "HERDR_SOCKET_PATH")}
+	if client.socket != "" {
+		return client, nil
+	}
+	if environmentValue(environment, "HC_TERMINAL_ID") != "" {
+		return client.withDesktop(ctx)
+	}
+	socket, err := client.defaultSocket(ctx)
+	if err == nil {
+		client.socket = socket
+		return client, nil
+	}
+	if command(ctx, "herdr-app").Err != nil {
+		return herdrClient{}, err
+	}
+	return client.withDesktop(ctx)
+}
+
+func environmentValue(environment []string, name string) string {
+	for _, entry := range environment {
+		if value, ok := strings.CutPrefix(entry, name+"="); ok {
+			return value
+		}
+	}
+	return ""
+}
+
 func launchHerdr(ctx context.Context, r *batchRun, label string, member timber.WorktreeRef, executable string, item job, task Task, role, anchor, direction string) (string, error) {
+	if r.herdr.desktop != nil {
+		return launchHerdrDesktop(ctx, r, label, member, executable, item, task, anchor, direction)
+	}
 	pane, err := createHerdrPane(ctx, r, label, member, anchor, direction)
 	if err != nil {
 		return "", err

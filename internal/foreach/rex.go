@@ -258,6 +258,9 @@ func (r *batchRun) launch(ctx context.Context, sessionLabel string, member timbe
 }
 
 func (r batchRun) location() string {
+	if r.herdr.desktop != nil {
+		return "Herdr Desktop space"
+	}
 	if r.herdr.active() {
 		return "Herdr workspace"
 	}
@@ -344,6 +347,9 @@ func (r batchRun) refresh(ctx context.Context, jobs []job) []job {
 }
 
 func (r batchRun) sendKey(ctx context.Context, block, key string) error {
+	if desktop := r.herdr.desktop; desktop != nil {
+		return desktop.decode(ctx, nil, desktop.core, "keys", block, key)
+	}
 	if r.herdr.active() {
 		return r.herdr.call(ctx, nil, "pane", "send-keys", block, key)
 	}
@@ -449,6 +455,9 @@ func (r *batchRun) submitShell(ctx context.Context, label string, member timber.
 }
 
 func (r batchRun) tabKey(block string) string {
+	if desktop := r.herdr.desktop; desktop != nil {
+		return desktop.key + block
+	}
 	if r.herdr.active() {
 		return "herdr:" + r.herdr.socket + ":" + block
 	}

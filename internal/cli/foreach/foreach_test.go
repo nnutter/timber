@@ -17,6 +17,7 @@ func TestSelectOrchestrator(t *testing.T) {
 	}{
 		{name: "Rex takes priority across PATH entries", installed: []string{"herdr", "rex"}, requested: "auto", want: "rex"},
 		{name: "Herdr is the fallback", installed: []string{"herdr"}, requested: "auto", want: "herdr"},
+		{name: "Desktop without TUI", installed: []string{"herdr-app"}, requested: "auto", want: "herdr"},
 		{name: "explicit Herdr overrides Rex", installed: []string{"rex", "herdr"}, requested: "herdr", want: "herdr"},
 		{name: "neither on PATH", requested: "auto"},
 	}

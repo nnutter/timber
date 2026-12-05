@@ -70,7 +70,10 @@ func selectOrchestrator(requested string) (string, error) {
 				return name, nil
 			}
 		}
-		return "", errors.New("foreach requires rex or herdr on PATH")
+		if _, err := exec.LookPath("herdr-app"); err == nil {
+			return "herdr", nil
+		}
+		return "", errors.New("foreach requires rex or herdr on PATH (Herdr Desktop uses herdr-app)")
 	default:
 		return "", fmt.Errorf("unknown orchestrator %q (available: auto, rex, herdr)", requested)
 	}

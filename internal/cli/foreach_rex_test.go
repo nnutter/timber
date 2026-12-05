@@ -343,7 +343,9 @@ func checkCommandDashboard(t *testing.T, command *exec.Cmd, paths []string) {
 	dashboard.send(t, "\x1b")
 	require.Eventually(t, func() bool { return strings.Contains(dashboard.screen.String(), "NORMAL") }, 5*time.Second, 25*time.Millisecond)
 	dashboard.send(t, "$xad\r")
-	require.Eventually(t, func() bool { return filesExist(paths[1:], "dashboard-command") }, 5*time.Second, 25*time.Millisecond)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		assert.True(collect, filesExist(paths[1:], "dashboard-command"), dashboard.screen.String())
+	}, 5*time.Second, 25*time.Millisecond)
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		screen := dashboard.screen.String()
 		assert.Contains(collect, screen, "Prompt")

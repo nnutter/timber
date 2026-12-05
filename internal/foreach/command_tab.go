@@ -1,6 +1,7 @@
 package foreach
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json/jsontext"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -84,6 +86,24 @@ func (t *commandTab) checkPrompt(reply *jsontext.Encoder) {
 		return
 	}
 	_ = json.MarshalEncode(reply, "")
+}
+
+func (t *commandTab) configureHerdr(key, directory string) error {
+	if key == "" {
+		return nil
+	}
+	t.statusPath = filepath.Join(directory, "status")
+	if !strings.HasPrefix(key, desktopTerminalPrefix) {
+		return nil
+	}
+	role := commandPaneLabel
+	if t.agent {
+		role = agentPaneLabel
+	}
+	if err := os.WriteFile(filepath.Join(directory, desktopRoleFile), []byte(role), 0o600); err != nil {
+		return fmt.Errorf("record Herdr Desktop terminal role: %w", err)
+	}
+	return nil
 }
 
 func (t *commandTab) execute(command tabCommand) error {
@@ -275,12 +295,9 @@ func RunTab(ctx context.Context, directory, signalPath, resultPath, statusID, he
 	if err != nil {
 		return fmt.Errorf("read terminal settings: %w", err)
 	}
-	block := herdrTab
-	if block == "" {
-		block = os.Getenv("REX_BLOCK")
-	}
-	if block == "" {
-		return errors.New("missing foreach terminal ID")
+	block, err := workerTabKey(herdrTab)
+	if err != nil {
+		return err
 	}
 	listener, err := listenCommandTab(commandTabSocket(block))
 	if err != nil {
@@ -296,8 +313,8 @@ func RunTab(ctx context.Context, directory, signalPath, resultPath, statusID, he
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP)
 	defer stop()
 	tab := new(commandTab{directory: directory, input: file, output: output, diagnostic: diagnostic, baseline: baseline, agent: agent})
-	if herdrTab != "" {
-		tab.statusPath = filepath.Join(filepath.Dir(listener.Addr().String()), "status")
+	if err := tab.configureHerdr(herdrTab, filepath.Dir(listener.Addr().String())); err != nil {
+		return err
 	}
 	defer func() {
 		if tab.prompt != nil {
@@ -314,6 +331,21 @@ func RunTab(ctx context.Context, directory, signalPath, resultPath, statusID, he
 		return nil
 	}
 	return child.Wait()
+}
+
+func workerTabKey(herdrTab string) (string, error) {
+	if strings.HasPrefix(herdrTab, desktopTerminalPrefix) {
+		address := os.Getenv("HC_TERMINAL_ID")
+		if address == "" {
+			return "", errors.New("missing Herdr Desktop terminal address")
+		}
+		return herdrTab + address, nil
+	}
+	block := cmp.Or(herdrTab, os.Getenv("REX_BLOCK"))
+	if block == "" {
+		return "", errors.New("missing foreach terminal ID")
+	}
+	return block, nil
 }
 
 func commandTabSocket(block string) string {

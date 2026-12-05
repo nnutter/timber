@@ -458,7 +458,7 @@ timber remove tool-updates@backend --repo frontend
 They report the result for each repository and warn when the worktree is already in the requested state.
 `list --batches @backend` shows all members of batches that include `backend`.
 
-`foreach` uses one Rex session or Herdr workspace per batch and one tab per worktree, with the agent on the left and the command pane on the right.
+`foreach` uses one Rex session, Herdr TUI workspace, or Herdr Desktop space per batch and one tab per worktree, with the agent on the left and the command pane on the right.
 The command pane returns to its interactive shell after each command, with the output still available.
 Dashboard commands are entered at the pane's interactive shell prompt.
 Zsh panes report command completion and errors.
@@ -466,7 +466,8 @@ Older panes report when the command has been sent.
 Pass repeatable `--repo` flags to `foreach` to create or reuse worktrees in those repositories before launching the jobs.
 Timber selects the first available orchestrator on `PATH`, checking Rex before Herdr.
 Use `--orchestrator rex` or `--orchestrator herdr` to select one explicitly.
-From a running Herdr session, use `timber foreach tool-updates --orchestrator herdr` to open the dashboard for its batch workspace.
+Use `timber foreach tool-updates --orchestrator herdr` from Herdr Desktop or a running Herdr TUI session.
+Desktop requires `herdr-app` and `herdr-core` (or `hc`) on `PATH`.
 The agent flags are `--antigravity`, `--claude`, `--codex`, `--grok`, `--muse`, and `--pi`.
 Run `foreach <name>` in a terminal to open the dashboard before submitting any jobs.
 The dashboard sends plain input to the agents and submits input starting with `!` to the worktrees' interactive shells.

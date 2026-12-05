@@ -43,13 +43,6 @@ func dispatchShellInput(ctx context.Context, run batchRun, block, directory, com
 }
 
 func checkShellInput(ctx context.Context, run batchRun, block, directory string, fresh bool) (bool, error) {
-	var process terminalProcess
-	if err := run.process(ctx, block, &process); err != nil {
-		return false, err
-	}
-	if !foregroundShell(process) {
-		return false, errors.New("the command pane is busy or its shell has exited")
-	}
 	marker := filepath.Join(filepath.Dir(commandTabSocket(run.tabKey(block))), shellInputMarker)
 	if _, err := os.Stat(marker); err == nil {
 		ready, err := sendTabCommand(ctx, run.tabKey(block), tabCommand{Directory: directory, CheckPrompt: true})
@@ -61,8 +54,19 @@ func checkShellInput(ctx context.Context, run batchRun, block, directory string,
 		}
 		return true, nil
 	}
+	var process terminalProcess
+	if err := run.process(ctx, block, &process); err != nil {
+		return false, err
+	}
+	if !foregroundShell(process) {
+		return false, errors.New("the command pane is busy or its shell has exited")
+	}
 	if fresh && isZsh(process.Foreground) {
 		return false, errors.New("waiting for the Zsh prompt to become ready")
+	}
+	if run.herdr.desktop != nil {
+		// Core checks for unfinished input before each send.
+		return false, nil
 	}
 	if run.herdr.active() {
 		return false, run.herdr.checkPrompt(ctx, block)
