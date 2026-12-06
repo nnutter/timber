@@ -3,10 +3,10 @@
 // target the hk pin in mise.toml. The revision is the newest one released for
 // that hk version.
 amends
-  "package://github.com/nnutter/hk-config/releases/download/v2.15.0-3/hk-config@2.15.0-3#/Config.pkl"
+  "package://github.com/nnutter/hk-config/releases/download/v2.15.0-4/hk-config@2.15.0-4#/Config.pkl"
 
 import
-  "package://github.com/nnutter/hk-config/releases/download/v2.15.0-3/hk-config@2.15.0-3#/Hooks.pkl"
+  "package://github.com/nnutter/hk-config/releases/download/v2.15.0-4/hk-config@2.15.0-4#/Hooks.pkl"
   as Hooks
 
 // Fixtures contain deliberately broken files. Mise records a digest for its
