@@ -872,6 +872,17 @@ func (runtime Runtime) StackInit(ctx context.Context, input io.Reader, output io
 	return stackInit(ctx, runtime, input, output, rawArgs, options, reporters)
 }
 
+// StackPush pushes the active stack's branches with gh stack push.
+func (runtime Runtime) StackPush(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options StackPushOptions) error {
+	return stackPush(ctx, runtime, stdin, stdout, stderr, options)
+}
+
+// StackSubmit publishes the active stack's pull requests with gh stack submit,
+// initializing a stack first if the current worktree is not yet in one.
+func (runtime Runtime) StackSubmit(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options StackSubmitOptions) error {
+	return stackSubmit(ctx, runtime, stdin, stdout, stderr, options)
+}
+
 // WorktreeStatus gathers the current worktree's list fields and its repository's TODO progress.
 func (runtime Runtime) WorktreeStatus(ctx context.Context, input io.Reader) (WorktreeStatusView, error) {
 	selection := repoSelection{runtime: runtime}

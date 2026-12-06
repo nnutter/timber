@@ -75,3 +75,33 @@ exit 0
 		"stack add part-2",
 	}, readFakeStackGhLog(t, logPath))
 }
+
+func TestStackPushAndSubmitCommands(t *testing.T) {
+	t.Parallel()
+
+	env := newTestRepository(t)
+	createResult := env.runTimber(t, "create", at(testRepoName, "part-1"))
+	require.NoError(t, createResult.err, createResult.stderr)
+
+	ghPath, logPath := installFakeStackGh(t, `
+if [ "$1" = "stack" ] && [ "$2" = "view" ]; then
+  printf '%s\n' '{"trunk":"main","currentBranch":"part-1","branches":[{"name":"part-1","isCurrent":true}]}'
+  exit 0
+fi
+exit 0
+`)
+	env.runtime.CurrentDirectory = env.worktreePath("part-1")
+	env.runtime.GhExecutable = ghPath
+
+	pushResult := env.runTimber(t, "stack", "push", "--no-atomic")
+	require.NoError(t, pushResult.err, pushResult.stderr)
+
+	submitResult := env.runTimber(t, "stack", "submit", "--auto", "--open")
+	require.NoError(t, submitResult.err, submitResult.stderr)
+
+	assert.Equal(t, []string{
+		"stack push --no-atomic",
+		"stack view --json",
+		"stack submit --auto --open",
+	}, readFakeStackGhLog(t, logPath))
+}

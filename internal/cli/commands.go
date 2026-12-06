@@ -38,6 +38,8 @@ import (
 	clistack "github.com/nnutter/timber/internal/cli/stack"
 	stackadd "github.com/nnutter/timber/internal/cli/stack/add"
 	stackinit "github.com/nnutter/timber/internal/cli/stack/init"
+	stackpush "github.com/nnutter/timber/internal/cli/stack/push"
+	stacksubmit "github.com/nnutter/timber/internal/cli/stack/submit"
 	cliswitch "github.com/nnutter/timber/internal/cli/switch"
 	clitodo "github.com/nnutter/timber/internal/cli/todo"
 	"github.com/nnutter/timber/internal/cli/worktreeoutput"
@@ -207,6 +209,25 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 				},
 				ReportPath: runtime.ReportCreatedWorktreePath,
 				Complete:   cliComplete.CreateArgs(runtime),
+			}),
+			stackpush.New(stackpush.Dependencies{
+				Push: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options stackpush.Options) error {
+					return runtime.StackPush(ctx, stdin, stdout, stderr, timber.StackPushOptions{
+						Remote:   options.Remote,
+						NoAtomic: options.NoAtomic,
+					})
+				},
+			}),
+			stacksubmit.New(stacksubmit.Dependencies{
+				Submit: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options stacksubmit.Options) error {
+					return runtime.StackSubmit(ctx, stdin, stdout, stderr, timber.StackSubmitOptions{
+						Auto:     options.Auto,
+						Open:     options.Open,
+						Draft:    options.Draft,
+						Remote:   options.Remote,
+						NoAtomic: options.NoAtomic,
+					})
+				},
 			}),
 		),
 		cliswitch.New(cliswitch.Dependencies{
