@@ -330,14 +330,14 @@ Ensure the output directory is on `fpath` before zsh runs `compinit`, then resta
 The generated function:
 
 - routes most commands to `timber` (`t create`, `t list`, `t prune`, …)
-- after a successful `t create`, `cd`s into the new worktree unless `--no-cd` is given
+- after a successful `t create`, `t stack add`, or `t stack init <name...>`, `cd`s into the new worktree unless `--no-cd` is given
 - provides a shell-only `switch` that `cd`s into a worktree
 - `t switch -c` or `t switch --create` creates the worktree first, then `cd`s, unless `--no-cd` is given
 - `t switch <name>` uses that worktree if the name exists in exactly one registered repository
 - `t switch <Tab>` completes worktree names from every registered repository
 - Unique names complete without `@`
 - If a name exists in more than one repository, completion offers `<name>@<repo>` for each one (`artisinal@liaison`, `artisinal@persona`)
-- after a successful `t remove` of the worktree the shell is in, or after a successful `t repo import`, `cd`s to `$HOME`
+- after a successful `t remove` or `t stack remove` of the worktree the shell is in, or after a successful `t repo import`, `cd`s to `$HOME`
 
 ```bash
 t repo add nnutter/timber
@@ -372,6 +372,7 @@ The nested command groups have these aliases as well:
 - `repo rename` → `repo mv`
 - `review approve` → `review confirm`
 - `review reset` → `review clear`
+- `stack remove` → `stack rm`
 
 Zsh completion expands an alias to the command it stands for: `t ls<tab>` becomes `t list` with a trailing space.
 The expansion waits while a command name shares the typed prefix, so `t r<tab>` still lists `review`, `repo`, and `remove`.
@@ -432,6 +433,13 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `remove` | Remove worktrees and their branches, optionally across repositories with repeatable `--repo` (`--force` overrides safety checks) |
 | `move` | Move a worktree checkout to a new path (`name[@repo] <path>`) |
 | `pr create` | Open a GitHub pull request for a pushed worktree branch (`--title`, `--body`, `--base`, `--draft`) |
+| `stack init` | Initialize a `gh stack` from the current worktree or create/adopt stacked worktrees (`--base`) |
+| `stack add` | Create a stacked worktree on top of the current worktree and register it with `gh stack` |
+| `stack rebase` | Cascade `git rebase` across the worktrees of the active stack (`--upstack`, `--downstack`, `--no-trunk`, `--continue`, `--abort`) |
+| `stack remove` | Remove a worktree from the active stack, rebase and re-parent upper layers, and repair `gh stack` tracking (`-f`/`--force`) |
+| `stack push` | Push the active stack's branches with `gh stack push` (`--remote`, `--no-atomic`) |
+| `stack submit` | Publish the active stack as GitHub pull requests with `gh stack submit` (`--auto`, `--open`, `--draft`, `--remote`, `--no-atomic`) |
+| `stack view` | Show the active stack from `gh stack view --json` as a table |
 | `status` | Show Git, review, and pull request status alongside worktree and repository TODO progress |
 | `check` | Validate commit messages in a Git revision range (`@{upstream}..HEAD` by default) |
 | `bump` | Create and push the next semantic version tag (`--major`/`--minor`/`--patch`, `--pattern`, `--no-push`, `--release`, `--no-open`) |

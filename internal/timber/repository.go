@@ -400,6 +400,13 @@ func (x *Repository) setBranchUpstream(branchName string, upstreamBranch string)
 	return err
 }
 
+// setLocalBranchUpstream configures branchName to track a local parent branch
+// in the same repository (recording branch.<name>.remote = .).
+func (x *Repository) setLocalBranchUpstream(branchName string, parentBranch string) error {
+	_, err := x.git("branch", "--set-upstream-to", parentBranch, branchName)
+	return err
+}
+
 func (x Repository) status() (string, error) {
 	result, err := x.git("status", "-sb")
 	if err != nil {

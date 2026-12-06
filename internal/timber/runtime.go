@@ -241,17 +241,7 @@ func (runtime Runtime) CreateManagedWorktree(ctx context.Context, input io.Reade
 	if err != nil {
 		return "", err
 	}
-	if err := reporters.Created(output, created.path); err != nil {
-		return "", err
-	}
-	runtime.autoTrustMise(ctx, input, output, created.repository, created.upstream, created.path, reporters.SetupPrompt, reporters.SetupWarning)
-	runtime.autoInstallHKHooks(ctx, input, output, created.repository, created.upstream, created.path, reporters.SetupPrompt, reporters.SetupWarning)
-	// Run after hook installation so the worktree hooks directory keeps the
-	// hooks a hook manager just installed.
-	if err := runtime.ConfigureWorktreeHooks(created.path); err != nil {
-		return "", err
-	}
-	return created.path, nil
+	return finalizeCreatedWorktree(ctx, runtime, input, output, created, reporters)
 }
 
 // CreatePullRequest opens a GitHub pull request for a managed worktree and
@@ -869,6 +859,44 @@ func (x Runtime) ResolveTodoRepoGitDir(gitDir string) (string, error) {
 // SaveConfig saves the persistent Timber settings.
 func (x Runtime) SaveConfig(settings coreconfig.Settings) error {
 	return writeConfig(x.configPath(), settings)
+}
+
+// StackAdd creates a stacked managed worktree on top of the current worktree
+// and registers it with gh stack.
+func (runtime Runtime) StackAdd(ctx context.Context, input io.Reader, output io.Writer, name string, reporters CreateReporters) (string, error) {
+	return stackAdd(ctx, runtime, input, output, name, reporters)
+}
+
+// StackInit initializes a gh stack from managed worktrees.
+func (runtime Runtime) StackInit(ctx context.Context, input io.Reader, output io.Writer, rawArgs []string, options StackInitOptions, reporters CreateReporters) (string, error) {
+	return stackInit(ctx, runtime, input, output, rawArgs, options, reporters)
+}
+
+// StackPush pushes the active stack's branches with gh stack push.
+func (runtime Runtime) StackPush(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options StackPushOptions) error {
+	return stackPush(ctx, runtime, stdin, stdout, stderr, options)
+}
+
+// StackRebase cascades git rebase across the worktrees of the active stack.
+func (runtime Runtime) StackRebase(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options StackRebaseOptions) error {
+	return stackRebase(ctx, runtime, stdin, stdout, stderr, options)
+}
+
+// StackRemove removes a managed worktree from the active stack, repairs
+// dependent worktrees' upstreams and history, and updates gh stack metadata.
+func (runtime Runtime) StackRemove(ctx context.Context, input io.Reader, raw string, force bool) (string, string, string, bool, error) {
+	return stackRemove(ctx, runtime, input, raw, force)
+}
+
+// StackSubmit publishes the active stack's pull requests with gh stack submit,
+// initializing a stack first if the current worktree is not yet in one.
+func (runtime Runtime) StackSubmit(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options StackSubmitOptions) error {
+	return stackSubmit(ctx, runtime, stdin, stdout, stderr, options)
+}
+
+// StackView reads the active stack state from gh stack view --json.
+func (runtime Runtime) StackView(ctx context.Context) (StackView, error) {
+	return stackViewForCurrentWorktree(ctx, runtime)
 }
 
 // WorktreeStatus gathers the current worktree's list fields and its repository's TODO progress.

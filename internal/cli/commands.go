@@ -35,6 +35,14 @@ import (
 	reporemove "github.com/nnutter/timber/internal/cli/repo/remove"
 	reporename "github.com/nnutter/timber/internal/cli/repo/rename"
 	clireview "github.com/nnutter/timber/internal/cli/review"
+	clistack "github.com/nnutter/timber/internal/cli/stack"
+	stackadd "github.com/nnutter/timber/internal/cli/stack/add"
+	stackinit "github.com/nnutter/timber/internal/cli/stack/init"
+	stackpush "github.com/nnutter/timber/internal/cli/stack/push"
+	stackrebase "github.com/nnutter/timber/internal/cli/stack/rebase"
+	stackremove "github.com/nnutter/timber/internal/cli/stack/remove"
+	stacksubmit "github.com/nnutter/timber/internal/cli/stack/submit"
+	stackview "github.com/nnutter/timber/internal/cli/stack/view"
 	cliswitch "github.com/nnutter/timber/internal/cli/switch"
 	clitodo "github.com/nnutter/timber/internal/cli/todo"
 	"github.com/nnutter/timber/internal/cli/worktreeoutput"
@@ -189,6 +197,64 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		clireview.New(runtime.CurrentDirectory, runtime.HomeDirectory, runtime.ReviewSkillContent, func() (coreconfig.Models, error) {
 			return coreconfig.LoadModels(filepath.Join(runtime.ConfigHome, "timber", "model.json"))
 		}),
+		clistack.New(
+			stackadd.New(stackadd.Dependencies{
+				Add: func(ctx context.Context, input io.Reader, output io.Writer, name string) (string, error) {
+					return runtime.StackAdd(ctx, input, output, name, createReporters)
+				},
+				ReportPath: runtime.ReportCreatedWorktreePath,
+			}),
+			stackinit.New(stackinit.Dependencies{
+				Init: func(ctx context.Context, input io.Reader, output io.Writer, rawArgs []string, options stackinit.Options) (string, error) {
+					return runtime.StackInit(ctx, input, output, rawArgs, timber.StackInitOptions{
+						Base: options.Base,
+					}, createReporters)
+				},
+				ReportPath: runtime.ReportCreatedWorktreePath,
+				Complete:   cliComplete.CreateArgs(runtime),
+			}),
+			stackpush.New(stackpush.Dependencies{
+				Push: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options stackpush.Options) error {
+					return runtime.StackPush(ctx, stdin, stdout, stderr, timber.StackPushOptions{
+						Remote:   options.Remote,
+						NoAtomic: options.NoAtomic,
+					})
+				},
+			}),
+			stackrebase.New(stackrebase.Dependencies{
+				Rebase: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options stackrebase.Options) error {
+					return runtime.StackRebase(ctx, stdin, stdout, stderr, timber.StackRebaseOptions{
+						Upstack:               options.Upstack,
+						Downstack:             options.Downstack,
+						NoTrunk:               options.NoTrunk,
+						Remote:                options.Remote,
+						CommitterDateIsAuthor: options.CommitterDateIsAuthor,
+						Continue:              options.Continue,
+						Abort:                 options.Abort,
+					})
+				},
+			}),
+			stackremove.New(stackremove.Dependencies{
+				Remove:        runtime.StackRemove,
+				Complete:      cliComplete.QualifiedWorktreeNames(runtime),
+				RenderStatus:  renderStatus,
+				RenderWarning: renderWarning,
+			}),
+			stacksubmit.New(stacksubmit.Dependencies{
+				Submit: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options stacksubmit.Options) error {
+					return runtime.StackSubmit(ctx, stdin, stdout, stderr, timber.StackSubmitOptions{
+						Auto:     options.Auto,
+						Open:     options.Open,
+						Draft:    options.Draft,
+						Remote:   options.Remote,
+						NoAtomic: options.NoAtomic,
+					})
+				},
+			}),
+			stackview.New(stackview.Dependencies{
+				View: runtime.StackView,
+			}),
+		),
 		cliswitch.New(cliswitch.Dependencies{
 			Resolve:        runtime.ResolveSwitchWorktree,
 			Create:         create,
