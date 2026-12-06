@@ -8,11 +8,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nnutter/timber/internal/cli/worktreeoutput"
+	"github.com/nnutter/timber/internal/timber"
 )
 
 // Dependencies connects the remove CLI to stack worktree removal.
 type Dependencies struct {
-	Remove        func(ctx context.Context, input io.Reader, raw string, force bool) (name, shortHash, path string, removingCurrentDirectory bool, err error)
+	Remove        func(ctx context.Context, input io.Reader, raw string, force bool) (timber.RemoveResult, error)
 	Complete      func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective)
 	RenderStatus  func(string) string
 	RenderWarning func(string) string
@@ -39,7 +40,7 @@ func run(deps Dependencies, force *bool) func(*cobra.Command, []string) error {
 		if len(args) == 1 {
 			raw = args[0]
 		}
-		name, shortHash, path, removingCurrentDirectory, err := deps.Remove(
+		result, err := deps.Remove(
 			command.Context(),
 			command.InOrStdin(),
 			raw,
@@ -48,6 +49,6 @@ func run(deps Dependencies, force *bool) func(*cobra.Command, []string) error {
 		if err != nil {
 			return err
 		}
-		return worktreeoutput.ReportRemoval(command.ErrOrStderr(), deps.RenderStatus, deps.RenderWarning, name, shortHash, path, removingCurrentDirectory)
+		return worktreeoutput.ReportRemoval(command.ErrOrStderr(), deps.RenderStatus, deps.RenderWarning, result.Name, result.ShortHash, result.Path, result.RemovingCurrentDirectory)
 	}
 }

@@ -37,29 +37,29 @@ func (plan stackRemovePlan) shouldRebaseUpperLayers() bool {
 	return !plan.branches[plan.targetIdx].IsMerged
 }
 
-func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw string, force bool) (string, string, string, bool, error) {
+func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw string, force bool) (RemoveResult, error) {
 	plan, err := loadStackRemovePlan(ctx, runtime, input, raw)
 	if err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 	if err := preflightStackRemove(plan, force); err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 	if err := repairStackUpperLayers(plan); err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 	if _, err := runGhStack(ctx, runtime, plan.target.Path, "unstack", "--local"); err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 
 	result, err := runtime.removeResolvedWorktree(plan.repository, plan.target, force)
 	if err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 	if err := reregisterRemainingStack(ctx, plan); err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
-	return result.worktree.Name, result.worktree.shortCommitHash(), result.worktree.Path, result.removingCurrentDirectory, nil
+	return result.removeResult(), nil
 }
 
 func loadStackRemovePlan(ctx context.Context, runtime Runtime, input io.Reader, raw string) (stackRemovePlan, error) {

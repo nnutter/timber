@@ -58,11 +58,11 @@ func TestStackRemoveMiddleLayerReparentsAndRebasesUpperLayer(t *testing.T) {
 	runtime.CurrentDirectory = part2Path
 	runtime.GhExecutable = ghPath
 
-	name, _, removedPath, removingCurrent, err := runtime.StackRemove(t.Context(), strings.NewReader(""), "", true)
+	result, err := runtime.StackRemove(t.Context(), strings.NewReader(""), "", true)
 	require.NoError(t, err)
-	assert.Equal(t, "part-2", name)
-	assert.Equal(t, part2Path, removedPath)
-	assert.True(t, removingCurrent)
+	assert.Equal(t, "part-2", result.Name)
+	assert.Equal(t, part2Path, result.Path)
+	assert.True(t, result.RemovingCurrentDirectory)
 	assert.NoDirExists(t, part2Path)
 
 	// part-3 now tracks part-1, keeps p1.txt and p3.txt, and no longer has p2.txt.
@@ -107,7 +107,7 @@ func TestStackRemoveBottomLayerReparentsChildToTrunk(t *testing.T) {
 	runtime.CurrentDirectory = part1Path
 	runtime.GhExecutable = ghPath
 
-	_, _, _, _, err = runtime.StackRemove(t.Context(), strings.NewReader(""), "", true)
+	_, err = runtime.StackRemove(t.Context(), strings.NewReader(""), "", true)
 	require.NoError(t, err)
 	assert.NoDirExists(t, part1Path)
 
@@ -142,7 +142,7 @@ func TestStackRemoveLastRemainingBranchDissolvesLocalStack(t *testing.T) {
 	runtime.CurrentDirectory = onlyPath
 	runtime.GhExecutable = ghPath
 
-	_, _, _, _, err = runtime.StackRemove(t.Context(), strings.NewReader(""), "", false)
+	_, err = runtime.StackRemove(t.Context(), strings.NewReader(""), "", false)
 	require.NoError(t, err)
 	assert.NoDirExists(t, onlyPath)
 	assert.Equal(t, []string{
@@ -178,7 +178,7 @@ func TestStackRemoveRefusesUnmergedWithoutForceBeforeMutating(t *testing.T) {
 	runtime.CurrentDirectory = part1Path
 	runtime.GhExecutable = ghPath
 
-	_, _, _, _, err = runtime.StackRemove(t.Context(), strings.NewReader(""), "", false)
+	_, err = runtime.StackRemove(t.Context(), strings.NewReader(""), "", false)
 	require.ErrorContains(t, err, "not merged")
 
 	// Nothing was mutated: part-1 still exists, part-2 still tracks part-1, and unstack was not called.
