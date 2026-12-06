@@ -178,3 +178,37 @@ exit 0
 	assert.Contains(t, output, "needs rebase")
 	assert.Contains(t, output, "#11 (OPEN)")
 }
+
+func TestStackRemoveCommand(t *testing.T) {
+	t.Parallel()
+
+	env := newTestRepository(t)
+	ghInit, _ := installFakeStackGh(t, "exit 0")
+	env.runtime.GhExecutable = ghInit
+
+	initResult := env.runTimber(t, "stack", "init", at(testRepoName, "part-1"), "part-2")
+	require.NoError(t, initResult.err, initResult.stderr)
+
+	part1Path := env.worktreePath("part-1")
+	part2Path := env.worktreePath("part-2")
+
+	ghView, logPath := installFakeStackGh(t, `
+if [ "$1" = "stack" ] && [ "$2" = "view" ]; then
+  printf '%s\n' '{"trunk":"main","currentBranch":"part-2","branches":[{"name":"part-1"},{"name":"part-2","isCurrent":true}]}'
+  exit 0
+fi
+exit 0
+`)
+	env.runtime.CurrentDirectory = part2Path
+	env.runtime.GhExecutable = ghView
+
+	removeResult := env.runTimber(t, "stack", "rm")
+	require.NoError(t, removeResult.err, removeResult.stderr)
+	assert.NoDirExists(t, part2Path)
+	assert.DirExists(t, part1Path)
+	assert.Equal(t, []string{
+		"stack view --json",
+		"stack unstack --local",
+		"stack init --base main part-1",
+	}, readFakeStackGhLog(t, logPath))
+}

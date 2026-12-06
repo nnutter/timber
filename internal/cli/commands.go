@@ -40,6 +40,7 @@ import (
 	stackinit "github.com/nnutter/timber/internal/cli/stack/init"
 	stackpush "github.com/nnutter/timber/internal/cli/stack/push"
 	stackrebase "github.com/nnutter/timber/internal/cli/stack/rebase"
+	stackremove "github.com/nnutter/timber/internal/cli/stack/remove"
 	stacksubmit "github.com/nnutter/timber/internal/cli/stack/submit"
 	stackview "github.com/nnutter/timber/internal/cli/stack/view"
 	cliswitch "github.com/nnutter/timber/internal/cli/switch"
@@ -232,6 +233,12 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 						Abort:                 options.Abort,
 					})
 				},
+			}),
+			stackremove.New(stackremove.Dependencies{
+				Remove:        runtime.StackRemove,
+				Complete:      cliComplete.QualifiedWorktreeNames(runtime),
+				RenderStatus:  renderStatus,
+				RenderWarning: renderWarning,
 			}),
 			stacksubmit.New(stacksubmit.Dependencies{
 				Submit: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options stacksubmit.Options) error {

@@ -882,6 +882,12 @@ func (runtime Runtime) StackRebase(ctx context.Context, stdin io.Reader, stdout,
 	return stackRebase(ctx, runtime, stdin, stdout, stderr, options)
 }
 
+// StackRemove removes a managed worktree from the active stack, repairs
+// dependent worktrees' upstreams and history, and updates gh stack metadata.
+func (runtime Runtime) StackRemove(ctx context.Context, input io.Reader, raw string, force bool) (string, string, string, bool, error) {
+	return stackRemove(ctx, runtime, input, raw, force)
+}
+
 // StackSubmit publishes the active stack's pull requests with gh stack submit,
 // initializing a stack first if the current worktree is not yet in one.
 func (runtime Runtime) StackSubmit(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options StackSubmitOptions) error {
