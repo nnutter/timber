@@ -35,6 +35,8 @@ import (
 	reporemove "github.com/nnutter/timber/internal/cli/repo/remove"
 	reporename "github.com/nnutter/timber/internal/cli/repo/rename"
 	clireview "github.com/nnutter/timber/internal/cli/review"
+	clistack "github.com/nnutter/timber/internal/cli/stack"
+	stackinit "github.com/nnutter/timber/internal/cli/stack/init"
 	cliswitch "github.com/nnutter/timber/internal/cli/switch"
 	clitodo "github.com/nnutter/timber/internal/cli/todo"
 	"github.com/nnutter/timber/internal/cli/worktreeoutput"
@@ -189,6 +191,17 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		clireview.New(runtime.CurrentDirectory, runtime.HomeDirectory, runtime.ReviewSkillContent, func() (coreconfig.Models, error) {
 			return coreconfig.LoadModels(filepath.Join(runtime.ConfigHome, "timber", "model.json"))
 		}),
+		clistack.New(
+			stackinit.New(stackinit.Dependencies{
+				Init: func(ctx context.Context, input io.Reader, output io.Writer, rawArgs []string, options stackinit.Options) (string, error) {
+					return runtime.StackInit(ctx, input, output, rawArgs, timber.StackInitOptions{
+						Base: options.Base,
+					}, createReporters)
+				},
+				ReportPath: runtime.ReportCreatedWorktreePath,
+				Complete:   cliComplete.CreateArgs(runtime),
+			}),
+		),
 		cliswitch.New(cliswitch.Dependencies{
 			Resolve:        runtime.ResolveSwitchWorktree,
 			Create:         create,

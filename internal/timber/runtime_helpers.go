@@ -154,6 +154,36 @@ func createWorktreeCheckout(runtime Runtime, input io.Reader, repoName, raw, exp
 	return createdWorktree{repo: repo.Name, branch: branchName, path: worktreePath, upstream: upstreamBranch, repository: repository}, nil
 }
 
+// createLocalBranchWorktree creates a managed worktree for branchName branched
+// from the local parentBranch and tracking parentBranch as its local upstream.
+func createLocalBranchWorktree(runtime Runtime, repository *Repository, repoName, branchName, parentBranch string) (createdWorktree, error) {
+	worktreePath := runtime.managedWorktreePath(repoName, branchName)
+	if err := rejectDuplicateWorktree(runtime, repository, repoName, branchName, worktreePath, false); err != nil {
+		return createdWorktree{}, err
+	}
+	if err := addWorktreeBranch(repository, branchName, worktreePath, parentBranch); err != nil {
+		return createdWorktree{}, err
+	}
+	if err := repository.setLocalBranchUpstream(branchName, parentBranch); err != nil {
+		return createdWorktree{}, err
+	}
+	return createdWorktree{repo: repoName, branch: branchName, path: worktreePath, upstream: parentBranch, repository: repository}, nil
+}
+
+func finalizeCreatedWorktree(ctx context.Context, runtime Runtime, input io.Reader, output io.Writer, created createdWorktree, reporters CreateReporters) (string, error) {
+	if err := reporters.Created(output, created.path); err != nil {
+		return "", err
+	}
+	runtime.autoTrustMise(ctx, input, output, created.repository, created.upstream, created.path, reporters.SetupPrompt, reporters.SetupWarning)
+	runtime.autoInstallHKHooks(ctx, input, output, created.repository, created.upstream, created.path, reporters.SetupPrompt, reporters.SetupWarning)
+	// Run after hook installation so the worktree hooks directory keeps the
+	// hooks a hook manager just installed.
+	if err := runtime.ConfigureWorktreeHooks(created.path); err != nil {
+		return "", err
+	}
+	return created.path, nil
+}
+
 func resolveCreateBranch(runtime Runtime, input io.Reader, repoName, raw string) (registeredRepo, *Repository, string, error) {
 	qualified, err := runtime.parseQualifiedName(raw)
 	if err != nil {

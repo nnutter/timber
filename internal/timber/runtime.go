@@ -241,17 +241,7 @@ func (runtime Runtime) CreateManagedWorktree(ctx context.Context, input io.Reade
 	if err != nil {
 		return "", err
 	}
-	if err := reporters.Created(output, created.path); err != nil {
-		return "", err
-	}
-	runtime.autoTrustMise(ctx, input, output, created.repository, created.upstream, created.path, reporters.SetupPrompt, reporters.SetupWarning)
-	runtime.autoInstallHKHooks(ctx, input, output, created.repository, created.upstream, created.path, reporters.SetupPrompt, reporters.SetupWarning)
-	// Run after hook installation so the worktree hooks directory keeps the
-	// hooks a hook manager just installed.
-	if err := runtime.ConfigureWorktreeHooks(created.path); err != nil {
-		return "", err
-	}
-	return created.path, nil
+	return finalizeCreatedWorktree(ctx, runtime, input, output, created, reporters)
 }
 
 // CreatePullRequest opens a GitHub pull request for a managed worktree and
@@ -869,6 +859,11 @@ func (x Runtime) ResolveTodoRepoGitDir(gitDir string) (string, error) {
 // SaveConfig saves the persistent Timber settings.
 func (x Runtime) SaveConfig(settings coreconfig.Settings) error {
 	return writeConfig(x.configPath(), settings)
+}
+
+// StackInit initializes a gh stack from managed worktrees.
+func (runtime Runtime) StackInit(ctx context.Context, input io.Reader, output io.Writer, rawArgs []string, options StackInitOptions, reporters CreateReporters) (string, error) {
+	return stackInit(ctx, runtime, input, output, rawArgs, options, reporters)
 }
 
 // WorktreeStatus gathers the current worktree's list fields and its repository's TODO progress.
