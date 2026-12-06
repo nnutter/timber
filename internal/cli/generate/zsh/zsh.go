@@ -595,6 +595,15 @@ func (x *zshCommandOptions) writeFunctionFile(target string, root *cobra.Command
             fi
             cd "$target_dir"
             ;;
+        ` + commandCasePattern(root, "stack", "remove") + `)
+            local command_status
+            command timber "$@"
+            command_status=$?
+            if ! [[ -d "$PWD" ]]; then
+                cd "$HOME" || return $?
+            fi
+            return $command_status
+            ;;
         *)
             command timber "$@"
             return $?
