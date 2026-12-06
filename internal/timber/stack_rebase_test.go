@@ -23,7 +23,7 @@ func commitFileInWorktree(t *testing.T, worktreePath, fileName, content, message
 	return strings.TrimSpace(runGitCommand(t, worktreePath, "rev-parse", "HEAD"))
 }
 
-func installFakeStackViewGh(t *testing.T, view stackView) string {
+func installFakeStackViewGh(t *testing.T, view StackView) string {
 	t.Helper()
 	payload, err := json.Marshal(view)
 	require.NoError(t, err)
@@ -80,10 +80,10 @@ func TestStackRebaseCascadesAcrossWorktrees(t *testing.T) {
 	commitFileInWorktree(t, part1Path, "part1-extra.txt", "p1b\n", "part 1 follow-up")
 
 	runtime.CurrentDirectory = part2Path
-	runtime.GhExecutable = installFakeStackViewGh(t, stackView{
+	runtime.GhExecutable = installFakeStackViewGh(t, StackView{
 		Trunk:         "main",
 		CurrentBranch: "part-2",
-		Branches: []stackViewBranch{
+		Branches: []StackViewBranch{
 			{Name: "part-1", Base: part1Base},
 			{Name: "part-2", Base: part1OldTip, IsCurrent: true},
 			{Name: "part-3", Base: part2OldTip},
@@ -129,10 +129,10 @@ func TestStackRebaseUpstackAndDownstackAndNoTrunk(t *testing.T) {
 	part1Before := strings.TrimSpace(runGitCommand(t, part1Path, "rev-parse", "HEAD"))
 
 	runtime.CurrentDirectory = part2Path
-	runtime.GhExecutable = installFakeStackViewGh(t, stackView{
+	runtime.GhExecutable = installFakeStackViewGh(t, StackView{
 		Trunk:         "main",
 		CurrentBranch: "part-2",
-		Branches: []stackViewBranch{
+		Branches: []StackViewBranch{
 			{Name: "part-1"},
 			{Name: "part-2", IsCurrent: true},
 			{Name: "part-3"},
@@ -175,10 +175,10 @@ func TestStackRebaseRejectsDirtyWorktreeBeforeMutating(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(part2Path, "dirty.txt"), []byte("uncommitted\n"), 0o644))
 
 	runtime.CurrentDirectory = part1Path
-	runtime.GhExecutable = installFakeStackViewGh(t, stackView{
+	runtime.GhExecutable = installFakeStackViewGh(t, StackView{
 		Trunk:         "main",
 		CurrentBranch: "part-1",
-		Branches: []stackViewBranch{
+		Branches: []StackViewBranch{
 			{Name: "part-1", IsCurrent: true},
 			{Name: "part-2"},
 		},
@@ -210,10 +210,10 @@ func TestStackRebaseConflictContinueAndAbort(t *testing.T) {
 	commitFileInWorktree(t, part3Path, "part3.txt", "from-part-3\n", "part 3")
 
 	runtime.CurrentDirectory = part1Path
-	runtime.GhExecutable = installFakeStackViewGh(t, stackView{
+	runtime.GhExecutable = installFakeStackViewGh(t, StackView{
 		Trunk:         "main",
 		CurrentBranch: "part-1",
-		Branches: []stackViewBranch{
+		Branches: []StackViewBranch{
 			{Name: "part-1", IsCurrent: true},
 			{Name: "part-2"},
 			{Name: "part-3"},
@@ -276,10 +276,10 @@ func TestStackRebaseAvoidsSpuriousConflictsAfterParentAmendOrRebase(t *testing.T
 	runGitCommand(t, part1Path, "commit", "--amend", "-m", "part 1 amended")
 
 	runtime.CurrentDirectory = part1Path
-	runtime.GhExecutable = installFakeStackViewGh(t, stackView{
+	runtime.GhExecutable = installFakeStackViewGh(t, StackView{
 		Trunk:         "main",
 		CurrentBranch: "part-1",
-		Branches: []stackViewBranch{
+		Branches: []StackViewBranch{
 			{Name: "part-1", IsCurrent: true},
 			{Name: "part-2", Base: oldPart1Tip},
 		},
@@ -316,10 +316,10 @@ func TestStackRebaseIgnoresStaleTrunkBaseSHAOnBottomLayer(t *testing.T) {
 
 	// Simulate gh stack recording a stale local trunk SHA (older than origin/main).
 	runtime.CurrentDirectory = part1Path
-	runtime.GhExecutable = installFakeStackViewGh(t, stackView{
+	runtime.GhExecutable = installFakeStackViewGh(t, StackView{
 		Trunk:         "main",
 		CurrentBranch: "part-1",
-		Branches: []stackViewBranch{
+		Branches: []StackViewBranch{
 			{Name: "part-1", Base: staleBase, IsCurrent: true},
 		},
 	})

@@ -888,6 +888,11 @@ func (runtime Runtime) StackSubmit(ctx context.Context, stdin io.Reader, stdout,
 	return stackSubmit(ctx, runtime, stdin, stdout, stderr, options)
 }
 
+// StackView reads the active stack state from gh stack view --json.
+func (runtime Runtime) StackView(ctx context.Context) (StackView, error) {
+	return stackViewForCurrentWorktree(ctx, runtime)
+}
+
 // WorktreeStatus gathers the current worktree's list fields and its repository's TODO progress.
 func (runtime Runtime) WorktreeStatus(ctx context.Context, input io.Reader) (WorktreeStatusView, error) {
 	selection := repoSelection{runtime: runtime}

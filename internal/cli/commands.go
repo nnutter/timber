@@ -41,6 +41,7 @@ import (
 	stackpush "github.com/nnutter/timber/internal/cli/stack/push"
 	stackrebase "github.com/nnutter/timber/internal/cli/stack/rebase"
 	stacksubmit "github.com/nnutter/timber/internal/cli/stack/submit"
+	stackview "github.com/nnutter/timber/internal/cli/stack/view"
 	cliswitch "github.com/nnutter/timber/internal/cli/switch"
 	clitodo "github.com/nnutter/timber/internal/cli/todo"
 	"github.com/nnutter/timber/internal/cli/worktreeoutput"
@@ -242,6 +243,9 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 						NoAtomic: options.NoAtomic,
 					})
 				},
+			}),
+			stackview.New(stackview.Dependencies{
+				View: runtime.StackView,
 			}),
 		),
 		cliswitch.New(cliswitch.Dependencies{

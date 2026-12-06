@@ -64,7 +64,7 @@ type stackRebaseContext struct {
 	trunk      string
 	remote     string
 	current    string
-	unmerged   []stackViewBranch
+	unmerged   []StackViewBranch
 	worktrees  map[string]managedWorktree
 }
 
@@ -133,8 +133,8 @@ func loadStackRebaseContext(ctx context.Context, runtime Runtime, remote string)
 	}, nil
 }
 
-func filterUnmergedStackBranches(branches []stackViewBranch) []stackViewBranch {
-	var unmerged []stackViewBranch
+func filterUnmergedStackBranches(branches []StackViewBranch) []StackViewBranch {
+	var unmerged []StackViewBranch
 	for _, branch := range branches {
 		if !branch.IsMerged {
 			unmerged = append(unmerged, branch)
@@ -204,7 +204,7 @@ func stackRebaseRange(plan stackRebaseContext, options StackRebaseOptions) (int,
 	if options.wantsFullStack() {
 		return 0, len(plan.unmerged) - 1, nil
 	}
-	currentIdx := slices.IndexFunc(plan.unmerged, func(branch stackViewBranch) bool {
+	currentIdx := slices.IndexFunc(plan.unmerged, func(branch StackViewBranch) bool {
 		return branch.Name == plan.current
 	})
 	if currentIdx < 0 {

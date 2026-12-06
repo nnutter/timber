@@ -141,3 +141,40 @@ exit 0
 	require.NoError(t, rebaseResult.err, rebaseResult.stderr)
 	assert.FileExists(t, filepath.Join(part2Path, "p1.txt"))
 }
+
+func TestStackViewCommandRendersTable(t *testing.T) {
+	t.Parallel()
+
+	env := newTestRepository(t)
+	createResult := env.runTimber(t, "create", at(testRepoName, "part-1"))
+	require.NoError(t, createResult.err, createResult.stderr)
+
+	ghView, _ := installFakeStackGh(t, `
+if [ "$1" = "stack" ] && [ "$2" = "view" ]; then
+  printf '%s\n' '{"trunk":"main","currentBranch":"part-2","branches":[{"name":"part-1","head":"1111111aaaa","isMerged":true,"pr":{"number":10,"state":"MERGED"}},{"name":"part-2","head":"2222222bbbb","isCurrent":true,"needsRebase":true,"pr":{"number":11,"state":"OPEN"}}]}'
+  exit 0
+fi
+exit 0
+`)
+	env.runtime.CurrentDirectory = env.worktreePath("part-1")
+	env.runtime.GhExecutable = ghView
+
+	result := env.runTimber(t, "stack", "view")
+	require.NoError(t, result.err, result.stderr)
+
+	output := result.stdout
+	assert.Contains(t, output, "Branch")
+	assert.Contains(t, output, "Base")
+	assert.Contains(t, output, "Head")
+	assert.Contains(t, output, "Status")
+	assert.Contains(t, output, "PR")
+	assert.Contains(t, output, "  part-1")
+	assert.Contains(t, output, "main")
+	assert.Contains(t, output, "1111111")
+	assert.Contains(t, output, "merged")
+	assert.Contains(t, output, "#10 (MERGED)")
+	assert.Contains(t, output, "* part-2")
+	assert.Contains(t, output, "2222222")
+	assert.Contains(t, output, "needs rebase")
+	assert.Contains(t, output, "#11 (OPEN)")
+}

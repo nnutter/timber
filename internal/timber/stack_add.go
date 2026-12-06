@@ -11,22 +11,6 @@ import (
 	"strings"
 )
 
-type stackView struct {
-	Trunk         string            `json:"trunk"`
-	CurrentBranch string            `json:"currentBranch"`
-	Branches      []stackViewBranch `json:"branches"`
-}
-
-type stackViewBranch struct {
-	Name        string `json:"name"`
-	Head        string `json:"head"`
-	Base        string `json:"base"`
-	IsCurrent   bool   `json:"isCurrent"`
-	IsMerged    bool   `json:"isMerged"`
-	IsQueued    bool   `json:"isQueued"`
-	NeedsRebase bool   `json:"needsRebase"`
-}
-
 func stackAdd(ctx context.Context, runtime Runtime, input io.Reader, output io.Writer, rawName string, reporters CreateReporters) (string, error) {
 	if err := validateCreateReporters(reporters); err != nil {
 		return "", err
@@ -98,7 +82,7 @@ func registerAddedStackBranch(ctx context.Context, runtime Runtime, repository *
 // probeStackView queries `gh stack view --json` in dir. It distinguishes a
 // repository/branch that is simply not in a stack from a missing `gh` binary
 // or uninstalled `gh stack` extension so callers can fail fast.
-func probeStackView(ctx context.Context, runtime Runtime, dir string) (stackView, bool, error) {
+func probeStackView(ctx context.Context, runtime Runtime, dir string) (StackView, bool, error) {
 	command := runtime.command(ctx, "gh", "stack", "view", "--json")
 	command.Dir = dir
 	var stdout, stderr bytes.Buffer
@@ -106,13 +90,13 @@ func probeStackView(ctx context.Context, runtime Runtime, dir string) (stackView
 	command.Stderr = &stderr
 	if err := command.Run(); err != nil {
 		if isGhStackUnavailable(err, stderr.String(), stdout.String()) {
-			return stackView{}, false, formatGhStackError([]string{"view"}, err, stdout.String(), stderr.String())
+			return StackView{}, false, formatGhStackError([]string{"view"}, err, stdout.String(), stderr.String())
 		}
-		return stackView{}, false, nil
+		return StackView{}, false, nil
 	}
-	var view stackView
+	var view StackView
 	if err := json.Unmarshal(stdout.Bytes(), &view); err != nil {
-		return stackView{}, false, fmt.Errorf("decode gh stack view: %w", err)
+		return StackView{}, false, fmt.Errorf("decode gh stack view: %w", err)
 	}
 	return view, len(view.Branches) > 0, nil
 }
