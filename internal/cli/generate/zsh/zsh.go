@@ -215,13 +215,23 @@ _%[1]s()
     done
     completions=("${prefixed[@]}")
 
-    # The shell wrapper adds 'create --no-cd', which timber itself does not
-    # define, so offer it alongside Cobra's completions when completing flags.
+    # The shell wrapper adds '--no-cd' to 'create', 'stack add', and 'stack init',
+    # which timber itself does not define, so offer it alongside Cobra's
+    # completions when completing flags.
     case "${words[2]}" in
     %[10]s)
         if [[ ${lastParam} == -* ]] && (( ${completions[(I)--no-cd:*]:-0} == 0 )); then
             completions+=('--no-cd:Create without changing directories')
         fi
+        ;;
+    %[12]s)
+        case "${words[3]}" in
+        %[13]s|%[14]s)
+            if [[ ${lastParam} == -* ]] && (( ${completions[(I)--no-cd:*]:-0} == 0 )); then
+                completions+=('--no-cd:Create without changing directories')
+            fi
+            ;;
+        esac
         ;;
     esac
 
@@ -358,7 +368,8 @@ fi
 `, x.name, cobra.ShellCompRequestCmd,
 		cobra.ShellCompDirectiveError, cobra.ShellCompDirectiveNoSpace, cobra.ShellCompDirectiveNoFileComp,
 		cobra.ShellCompDirectiveFilterFileExt, cobra.ShellCompDirectiveFilterDirs, cobra.ShellCompDirectiveKeepOrder,
-		"_activeHelp_ ", commandCasePattern(root, "create"), switchCompletionChecks(root))
+		"_activeHelp_ ", commandCasePattern(root, "create"), switchCompletionChecks(root),
+		commandCasePattern(root, "stack"), commandCasePattern(root, "stack", "add"), commandCasePattern(root, "stack", "init"))
 
 	return os.WriteFile(target, []byte(content), 0o644)
 }
@@ -544,6 +555,51 @@ func (x *zshCommandOptions) writeFunctionFile(target string, root *cobra.Command
             fi
             cd "$target_dir" || return $?
         fi
+        ;;
+    ` + commandCasePattern(root, "stack") + `)
+        case "$2" in
+        ` + commandCasePattern(root, "stack", "add") + `|` + commandCasePattern(root, "stack", "init") + `)
+            local subcmd="$2"
+            shift 2
+            local no_cd=0
+            local -a forward=()
+            local arg
+            for arg in "$@"; do
+                case "$arg" in
+                --no-cd)
+                    no_cd=1
+                    ;;
+                *)
+                    forward+=("$arg")
+                    ;;
+                esac
+            done
+            local path_file
+            path_file=$(mktemp) || return $?
+            TIMBER_CREATE_PATH_FILE=$path_file command timber stack "$subcmd" "${forward[@]}"
+            local stack_status=$?
+            local target_dir=""
+            if [[ -s "$path_file" ]]; then
+                target_dir=$(<"$path_file")
+            fi
+            rm -f "$path_file"
+            if (( stack_status != 0 )); then
+                return $stack_status
+            fi
+            if (( no_cd )) || [[ -z "$target_dir" ]]; then
+                return 0
+            fi
+            if ! [[ -d "$target_dir" ]]; then
+                echo "Worktree not found at $target_dir" >&2
+                return 1
+            fi
+            cd "$target_dir"
+            ;;
+        *)
+            command timber "$@"
+            return $?
+            ;;
+        esac
         ;;
     ` + commandCasePattern(root, "remove") + `)
         local command_status
