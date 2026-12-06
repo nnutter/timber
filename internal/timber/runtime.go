@@ -861,6 +861,12 @@ func (x Runtime) SaveConfig(settings coreconfig.Settings) error {
 	return writeConfig(x.configPath(), settings)
 }
 
+// StackAdd creates a stacked managed worktree on top of the current worktree
+// and registers it with gh stack.
+func (runtime Runtime) StackAdd(ctx context.Context, input io.Reader, output io.Writer, name string, reporters CreateReporters) (string, error) {
+	return stackAdd(ctx, runtime, input, output, name, reporters)
+}
+
 // StackInit initializes a gh stack from managed worktrees.
 func (runtime Runtime) StackInit(ctx context.Context, input io.Reader, output io.Writer, rawArgs []string, options StackInitOptions, reporters CreateReporters) (string, error) {
 	return stackInit(ctx, runtime, input, output, rawArgs, options, reporters)

@@ -48,3 +48,30 @@ func TestStackInitCommand(t *testing.T) {
 	assert.Equal(t, expectedTop, strings.TrimSpace(result.stdout))
 	assert.Equal(t, []string{"stack init --base main part-1 part-2"}, readFakeStackGhLog(t, logPath))
 }
+
+func TestStackAddCommand(t *testing.T) {
+	t.Parallel()
+
+	env := newTestRepository(t)
+	createResult := env.runTimber(t, "create", at(testRepoName, "part-1"))
+	require.NoError(t, createResult.err, createResult.stderr)
+
+	ghPath, logPath := installFakeStackGh(t, `
+if [ "$1" = "stack" ] && [ "$2" = "view" ]; then
+  printf '%s\n' '{"trunk":"main","currentBranch":"part-1","branches":[{"name":"part-1","isCurrent":true}]}'
+  exit 0
+fi
+exit 0
+`)
+	env.runtime.CurrentDirectory = env.worktreePath("part-1")
+	env.runtime.GhExecutable = ghPath
+
+	result := env.runTimber(t, "stack", "add", "part-2")
+	require.NoError(t, result.err, result.stderr)
+
+	assert.Equal(t, env.worktreePath("part-2"), strings.TrimSpace(result.stdout))
+	assert.Equal(t, []string{
+		"stack view --json",
+		"stack add part-2",
+	}, readFakeStackGhLog(t, logPath))
+}

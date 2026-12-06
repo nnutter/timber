@@ -36,6 +36,7 @@ import (
 	reporename "github.com/nnutter/timber/internal/cli/repo/rename"
 	clireview "github.com/nnutter/timber/internal/cli/review"
 	clistack "github.com/nnutter/timber/internal/cli/stack"
+	stackadd "github.com/nnutter/timber/internal/cli/stack/add"
 	stackinit "github.com/nnutter/timber/internal/cli/stack/init"
 	cliswitch "github.com/nnutter/timber/internal/cli/switch"
 	clitodo "github.com/nnutter/timber/internal/cli/todo"
@@ -192,6 +193,12 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 			return coreconfig.LoadModels(filepath.Join(runtime.ConfigHome, "timber", "model.json"))
 		}),
 		clistack.New(
+			stackadd.New(stackadd.Dependencies{
+				Add: func(ctx context.Context, input io.Reader, output io.Writer, name string) (string, error) {
+					return runtime.StackAdd(ctx, input, output, name, createReporters)
+				},
+				ReportPath: runtime.ReportCreatedWorktreePath,
+			}),
 			stackinit.New(stackinit.Dependencies{
 				Init: func(ctx context.Context, input io.Reader, output io.Writer, rawArgs []string, options stackinit.Options) (string, error) {
 					return runtime.StackInit(ctx, input, output, rawArgs, timber.StackInitOptions{
