@@ -1952,7 +1952,8 @@ func (runtime Runtime) removeResolvedWorktree(repository *Repository, worktree m
 		return worktreeRemovalResult{}, err
 	}
 
-	worktree, err = refuseUnsafeRemoval(runtime, repository, worktree, name, force)
+	var observedOn []string
+	worktree, observedOn, err = refuseUnsafeRemoval(runtime, repository, worktree, name, force)
 	if err != nil {
 		return worktreeRemovalResult{}, err
 	}
@@ -1978,7 +1979,11 @@ func (runtime Runtime) removeResolvedWorktree(repository *Repository, worktree m
 		return worktreeRemovalResult{}, err
 	}
 
-	return worktreeRemovalResult{worktree: worktree, removingCurrentDirectory: removingCurrentDirectory}, nil
+	return worktreeRemovalResult{
+		worktree:                 worktree,
+		removingCurrentDirectory: removingCurrentDirectory,
+		observedOn:               observedOn,
+	}, nil
 }
 
 func (x Runtime) repairStaleWorktrees(repo registeredRepo) (bool, error) {

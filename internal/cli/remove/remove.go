@@ -58,6 +58,9 @@ func run(deps Dependencies, force *bool, repos *[]string) func(*cobra.Command, [
 						return "", true, nil
 					}
 					detail := result.Path
+					if summary := worktreeoutput.FormatObservedOn(result.ObservedOn); summary != "" {
+						detail += "\n" + summary
+					}
 					if result.RemovingCurrentDirectory {
 						detail += "\n" + deps.RenderWarning("current directory was removed")
 					}
@@ -72,6 +75,6 @@ func run(deps Dependencies, force *bool, repos *[]string) func(*cobra.Command, [
 		if err != nil {
 			return err
 		}
-		return worktreeoutput.ReportRemoval(output, deps.RenderStatus, deps.RenderWarning, result.Name, result.ShortHash, result.Path, result.RemovingCurrentDirectory)
+		return worktreeoutput.ReportRemoval(output, deps.RenderStatus, deps.RenderWarning, result.Name, result.ShortHash, result.Path, result.RemovingCurrentDirectory, result.ObservedOn...)
 	}
 }

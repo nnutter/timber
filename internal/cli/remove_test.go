@@ -159,6 +159,7 @@ func TestRemoveForceRemovesDirtyUnmergedWorktree(t *testing.T) {
 
 	result := testRepository.runTimber(t, "remove", "--force", at(testRepoName, branchName))
 	require.NoError(t, result.err, result.stderr)
+	assert.NotContains(t, result.stderr, "also on")
 	testRepository.assertPathMissing(t, testRepository.worktreePath(branchName))
 	testRepository.assertBranchMissing(t, branchName)
 }
@@ -246,6 +247,7 @@ func TestRemoveAllowsBranchWhenHeadExistsOnRemoteBranch(t *testing.T) {
 
 	result := testRepository.runTimber(t, "remove", at(testRepoName, branchName))
 	require.NoError(t, result.err, result.stderr)
+	assert.Contains(t, result.stderr, "(also on origin/"+branchName+")")
 	testRepository.assertPathMissing(t, testRepository.worktreePath(branchName))
 	testRepository.assertBranchMissing(t, branchName)
 }
@@ -262,6 +264,7 @@ func TestRemoveAllowsBranchWhenHeadExistsOnAnotherLocalBranch(t *testing.T) {
 
 	result := testRepository.runTimber(t, "remove", at(testRepoName, branchName))
 	require.NoError(t, result.err, result.stderr)
+	assert.Contains(t, result.stderr, "(also on "+otherBranch+")")
 	testRepository.assertPathMissing(t, testRepository.worktreePath(branchName))
 	testRepository.assertBranchMissing(t, branchName)
 }
@@ -275,5 +278,21 @@ func TestRemoveAllowsBranchWithoutUpstreamWhenHeadExistsElsewhere(t *testing.T) 
 
 	result := runTimberCommandWithRuntime(t, runtime, "remove", at("demo", "feature/no-commits"))
 	require.NoError(t, result.err, result.stderr)
+	assert.Contains(t, result.stderr, "(also on trunk)")
 	assert.NoDirExists(t, repoTestWorktreePath(runtime, "demo", "feature/no-commits"))
+}
+
+func TestRemoveReportsOrderedAndCappedObservedBranches(t *testing.T) {
+	t.Parallel()
+	const branchName = "feature/many"
+
+	testRepository := newTestRepository(t)
+	require.NoError(t, testRepository.runTimber(t, "create", at(testRepoName, branchName)).err)
+	for _, other := range []string{"other-a", "other-b", "other-c"} {
+		runGitCommand(t, testRepository.barePath, "branch", other, branchName)
+	}
+
+	result := testRepository.runTimber(t, "remove", at(testRepoName, branchName))
+	require.NoError(t, result.err, result.stderr)
+	assert.Contains(t, result.stderr, "(also on origin/main, main, other-a, +2 more)")
 }

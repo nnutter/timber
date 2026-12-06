@@ -13,11 +13,13 @@ type RemoveResult struct {
 	ShortHash                string
 	Path                     string
 	RemovingCurrentDirectory bool
+	ObservedOn               []string
 }
 
 type worktreeRemovalResult struct {
 	worktree                 managedWorktree
 	removingCurrentDirectory bool
+	observedOn               []string
 }
 
 func (x worktreeRemovalResult) removeResult() RemoveResult {
@@ -26,6 +28,7 @@ func (x worktreeRemovalResult) removeResult() RemoveResult {
 		ShortHash:                x.worktree.shortCommitHash(),
 		Path:                     x.worktree.Path,
 		RemovingCurrentDirectory: x.removingCurrentDirectory,
+		ObservedOn:               x.observedOn,
 	}
 }
 

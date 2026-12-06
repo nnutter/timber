@@ -125,7 +125,7 @@ func preflightStackRemove(plan stackRemovePlan, force bool) error {
 		if err := plan.runtime.checkWorktreeTodoForRemoval(plan.target); err != nil {
 			return err
 		}
-		if _, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, force, plan.rebasedUpperBranchRefs()...); err != nil {
+		if _, _, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, force, plan.rebasedUpperBranchRefs()...); err != nil {
 			return err
 		}
 	}

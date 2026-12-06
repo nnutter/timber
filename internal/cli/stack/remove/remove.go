@@ -49,6 +49,6 @@ func run(deps Dependencies, force *bool) func(*cobra.Command, []string) error {
 		if err != nil {
 			return err
 		}
-		return worktreeoutput.ReportRemoval(command.ErrOrStderr(), deps.RenderStatus, deps.RenderWarning, result.Name, result.ShortHash, result.Path, result.RemovingCurrentDirectory)
+		return worktreeoutput.ReportRemoval(command.ErrOrStderr(), deps.RenderStatus, deps.RenderWarning, result.Name, result.ShortHash, result.Path, result.RemovingCurrentDirectory, result.ObservedOn...)
 	}
 }
