@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -42,12 +43,15 @@ func TestManualWorktreeWithoutUpstreamRequiresForceRemoval(t *testing.T) {
 	path := filepath.Join(repo.home, "projects", "checkout")
 	runGitCommand(t, repo.barePath, "worktree", "add", "-b", "manual-no-upstream", path, "main")
 	_, _ = gitCommand(t, repo.barePath, "branch", "--unset-upstream", "manual-no-upstream").CombinedOutput()
+	require.NoError(t, os.WriteFile(filepath.Join(path, "unique.txt"), []byte("unique\n"), 0o600))
+	runGitCommand(t, path, "add", "unique.txt")
+	runGitCommand(t, path, "commit", "-m", "unique commit")
 	pruned := repo.runTimber(t, "prune")
 	require.NoError(t, pruned.err, pruned.stderr)
 	assert.DirExists(t, path)
 	rejected := repo.runTimber(t, "remove", "checkout")
 	require.Error(t, rejected.err)
-	assert.Contains(t, rejected.err.Error(), "has no upstream branch")
+	assert.Contains(t, rejected.err.Error(), "not on any other local or remote branch")
 	result := repo.runTimber(t, "remove", "--force", "checkout")
 	require.NoError(t, result.err, result.stderr)
 	assert.NoDirExists(t, path)

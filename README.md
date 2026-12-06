@@ -62,7 +62,7 @@ When invoked through the shell wrapper (`t repo import <path>`), the shell also 
 
 Use `timber repo init <name>` to create a local repository without a remote.
 It creates the bare repository with one empty commit on `main`, or on `-b`/`--initial-branch <branch>`, so worktrees can be created before the repository has any history.
-Because there is no `origin`, created worktree branches have no upstream: `timber remove` needs `--force` for them until you add a remote.
+Because there is no `origin`, created worktree branches have no upstream: `timber remove` allows removing a clean worktree whose head commit exists on another local branch, and requires `--force` otherwise.
 
 ## Demo
 

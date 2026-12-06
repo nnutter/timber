@@ -1974,7 +1974,7 @@ func (runtime Runtime) removeResolvedWorktree(repository *Repository, worktree m
 		}
 	}
 
-	if err := deleteRemovedBranch(repository, worktree, force); err != nil {
+	if err := deleteRemovedBranch(repository, worktree); err != nil {
 		return worktreeRemovalResult{}, err
 	}
 

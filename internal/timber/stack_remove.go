@@ -30,6 +30,21 @@ func (plan stackRemovePlan) newParentForChild() (string, bool) {
 	return plan.branches[plan.targetIdx-1].Name, false
 }
 
+func (plan stackRemovePlan) rebasedUpperBranchRefs() []referenceName {
+	if !plan.shouldRebaseUpperLayers() {
+		return nil
+	}
+	var refs []referenceName
+	for i := plan.targetIdx + 1; i < len(plan.branches); i++ {
+		branch := plan.branches[i]
+		if branch.IsMerged {
+			continue
+		}
+		refs = append(refs, branchReference(branch.Name))
+	}
+	return refs
+}
+
 func (plan stackRemovePlan) shouldRebaseUpperLayers() bool {
 	if !plan.hasUpperLayer() {
 		return false
@@ -110,7 +125,7 @@ func preflightStackRemove(plan stackRemovePlan, force bool) error {
 		if err := plan.runtime.checkWorktreeTodoForRemoval(plan.target); err != nil {
 			return err
 		}
-		if _, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, force); err != nil {
+		if _, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, force, plan.rebasedUpperBranchRefs()...); err != nil {
 			return err
 		}
 	}

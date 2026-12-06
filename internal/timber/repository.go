@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -310,6 +311,32 @@ func (x *Repository) mappedUpstreamReference(branchName string, mergeRef referen
 	}
 
 	return referenceName(result.stdout), nil
+}
+
+func (x *Repository) otherBranchesContaining(commitHash string, exclude ...referenceName) ([]referenceName, error) {
+	if commitHash == "" {
+		return nil, nil
+	}
+	result, err := x.git("for-each-ref", "--contains="+commitHash, "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes")
+	if err != nil {
+		return nil, err
+	}
+	var branches []referenceName
+	for line := range strings.SplitSeq(result.stdout, "\n") {
+		if line == "" {
+			continue
+		}
+		refName, symref, _ := strings.Cut(line, "\x00")
+		if symref != "" {
+			continue
+		}
+		ref := referenceName(refName)
+		if slices.Contains(exclude, ref) {
+			continue
+		}
+		branches = append(branches, ref)
+	}
+	return branches, nil
 }
 
 // pullRequestBase derives the merge base from the branch's upstream, so every

@@ -59,14 +59,6 @@ func currentRelativePath(currentDirectory string, targetPath string) string {
 	return relativePath
 }
 
-func branchDeleteFlag(force bool) string {
-	if force {
-		return "-D"
-	}
-
-	return "-d"
-}
-
 func isNotEmptyError(err error) bool {
 	if err == nil {
 		return false

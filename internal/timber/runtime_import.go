@@ -152,7 +152,7 @@ func matchingMovedGitDir(x Runtime, repo registeredRepo, oldPath, path string) (
 	return path, nil
 }
 
-func refuseUnsafeRemoval(runtime Runtime, repository *Repository, worktree managedWorktree, name string, force bool) (managedWorktree, error) {
+func refuseUnsafeRemoval(runtime Runtime, repository *Repository, worktree managedWorktree, name string, force bool, exclude ...referenceName) (managedWorktree, error) {
 	if force {
 		return worktree, nil
 	}
@@ -166,16 +166,23 @@ func refuseUnsafeRemoval(runtime Runtime, repository *Repository, worktree manag
 	if !worktree.Clean {
 		return managedWorktree{}, fmt.Errorf("worktree %q is not clean", name)
 	}
-	if worktree.UpstreamRef == "" {
-		return managedWorktree{}, fmt.Errorf("branch %q has no upstream branch; use --force to remove it", worktree.branchName())
+	excluded := make([]referenceName, 0, 1+len(exclude))
+	excluded = append(excluded, worktree.BranchReference)
+	excluded = append(excluded, exclude...)
+	containing, err := repository.otherBranchesContaining(worktree.CommitHash, excluded...)
+	if err != nil {
+		return managedWorktree{}, err
 	}
-	if !worktree.Merged {
-		return managedWorktree{}, fmt.Errorf("branch %q is not merged to %s", worktree.branchName(), shortReference(worktree.UpstreamRef))
+	if len(containing) == 0 {
+		if worktree.UpstreamRef != "" {
+			return managedWorktree{}, fmt.Errorf("branch %q is not merged to %s or any other local or remote branch", worktree.branchName(), shortReference(worktree.UpstreamRef))
+		}
+		return managedWorktree{}, fmt.Errorf("branch %q is not on any other local or remote branch; use --force to remove it", worktree.branchName())
 	}
 	return worktree, nil
 }
 
-func deleteRemovedBranch(repository *Repository, worktree managedWorktree, force bool) error {
+func deleteRemovedBranch(repository *Repository, worktree managedWorktree) error {
 	branchExists, err := repository.branchStillExists(worktree.BranchReference)
 	if err != nil {
 		return err
@@ -183,7 +190,10 @@ func deleteRemovedBranch(repository *Repository, worktree managedWorktree, force
 	if !branchExists {
 		return nil
 	}
-	_, err = repository.git("branch", branchDeleteFlag(force), worktree.branchName())
+	// Safety was already verified by refuseUnsafeRemoval (or overridden by --force).
+	// git branch -d only checks upstream and HEAD, so it rejects commits
+	// preserved only on another local or remote branch.
+	_, err = repository.git("branch", "-D", worktree.branchName())
 	return err
 }
 

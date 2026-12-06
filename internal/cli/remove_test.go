@@ -234,3 +234,46 @@ func TestRemoveAutoDetectsRepoFromManagedWorktree(t *testing.T) {
 	require.NoError(t, result.err, result.stderr)
 	testRepository.assertPathMissing(t, testRepository.worktreePath(branchName))
 }
+
+func TestRemoveAllowsBranchWhenHeadExistsOnRemoteBranch(t *testing.T) {
+	t.Parallel()
+	const branchName = "feature/pushed"
+
+	testRepository := newTestRepository(t)
+	require.NoError(t, testRepository.runTimber(t, "create", at(testRepoName, branchName)).err)
+	testRepository.commitFileInWorktree(t, branchName, "pushed.txt", "pushed\n")
+	runGitCommand(t, testRepository.worktreePath(branchName), "push", "-u", "origin", branchName)
+
+	result := testRepository.runTimber(t, "remove", at(testRepoName, branchName))
+	require.NoError(t, result.err, result.stderr)
+	testRepository.assertPathMissing(t, testRepository.worktreePath(branchName))
+	testRepository.assertBranchMissing(t, branchName)
+}
+
+func TestRemoveAllowsBranchWhenHeadExistsOnAnotherLocalBranch(t *testing.T) {
+	t.Parallel()
+	const branchName = "feature/base"
+	const otherBranch = "feature/child"
+
+	testRepository := newTestRepository(t)
+	require.NoError(t, testRepository.runTimber(t, "create", at(testRepoName, branchName)).err)
+	testRepository.commitFileInWorktree(t, branchName, "shared.txt", "shared\n")
+	runGitCommand(t, testRepository.barePath, "branch", otherBranch, branchName)
+
+	result := testRepository.runTimber(t, "remove", at(testRepoName, branchName))
+	require.NoError(t, result.err, result.stderr)
+	testRepository.assertPathMissing(t, testRepository.worktreePath(branchName))
+	testRepository.assertBranchMissing(t, branchName)
+}
+
+func TestRemoveAllowsBranchWithoutUpstreamWhenHeadExistsElsewhere(t *testing.T) {
+	t.Parallel()
+
+	runtime := repoInitRuntime(t)
+	require.NoError(t, runTimberCommandWithRuntime(t, runtime, "repo", "init", "demo", "-b", "trunk").err)
+	require.NoError(t, runTimberCommandWithRuntime(t, runtime, "create", at("demo", "feature/no-commits")).err)
+
+	result := runTimberCommandWithRuntime(t, runtime, "remove", at("demo", "feature/no-commits"))
+	require.NoError(t, result.err, result.stderr)
+	assert.NoDirExists(t, repoTestWorktreePath(runtime, "demo", "feature/no-commits"))
+}
