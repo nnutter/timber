@@ -458,20 +458,23 @@ timber remove tool-updates@backend --repo frontend
 They report the result for each repository and warn when the worktree is already in the requested state.
 `list --batches @backend` shows all members of batches that include `backend`.
 
-`foreach` uses one local Rex session per batch and one tab per worktree, with the agent on the left and the command pane on the right.
+`foreach` uses one Rex session, Herdr TUI workspace, or Herdr Desktop space per batch and one tab per worktree, with the agent on the left and the command pane on the right.
 The command pane returns to its interactive shell after each command, with the output still available.
 Dashboard commands are entered at the pane's interactive shell prompt.
 Zsh panes report command completion and errors.
 Older panes report when the command has been sent.
 Pass repeatable `--repo` flags to `foreach` to create or reuse worktrees in those repositories before launching the jobs.
-Rex is the default orchestrator and can be selected explicitly with `--orchestrator rex`.
+Timber selects the first available orchestrator on `PATH`, checking Rex before Herdr.
+Use `--orchestrator rex` or `--orchestrator herdr` to select one explicitly.
+Use `timber foreach tool-updates --orchestrator herdr` from Herdr Desktop or a running Herdr TUI session.
+Desktop requires `herdr-app` and `herdr-core` (or `hc`) on `PATH`.
 The agent flags are `--antigravity`, `--claude`, `--codex`, `--grok`, `--muse`, and `--pi`.
 Run `foreach <name>` in a terminal to open the dashboard before submitting any jobs.
 The dashboard sends plain input to the agents and submits input starting with `!` to the worktrees' interactive shells.
 Choose an agent on the first prompt if the batch has no active agent and no agent flag was passed.
 Type to filter agents, use the arrow keys to move, and press Enter to send the prompt.
 Follow-up prompts go to the live conversations, and a prompt starts a new conversation in the same pane after an agent exits.
-When upgrading a batch with separate sessions, the dashboard can adopt the live agent session and leaves the older command session available for its output.
+When upgrading a Rex batch with separate sessions, the dashboard can adopt the live agent session and leaves the older command session available for its output.
 The composer starts in Insert mode.
 Press Enter to submit, Alt+Enter to insert a newline, or Escape to enter Normal mode.
 Normal mode supports `h/j/k/l`, `w/b/e`, `0/$`, `gg/G`, and `x`.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -36,7 +37,7 @@ func New(deps Dependencies) *cobra.Command {
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: deps.Complete,
 	})
-	command.Flags().StringVar(&orchestrator, "orchestrator", "rex", "Orchestrator (rex)")
+	command.Flags().StringVar(&orchestrator, "orchestrator", "auto", "Orchestrator (auto, rex, or herdr). Auto prefers rex on PATH")
 	command.Flags().StringArrayVar(&repos, "repo", nil, "Create or reuse the named worktree in this repository (repeatable)")
 	if err := command.RegisterFlagCompletionFunc("repo", deps.CompleteRepo); err != nil {
 		panic(err)
@@ -46,21 +47,41 @@ func New(deps Dependencies) *cobra.Command {
 	}
 	command.MarkFlagsMutuallyExclusive(agents...)
 	command.RunE = func(command *cobra.Command, args []string) error {
-		if orchestrator != "rex" {
-			return fmt.Errorf("unknown orchestrator %q (available: rex)", orchestrator)
-		}
 		task, err := taskFromArgs(command, args)
 		if err != nil {
 			return err
 		}
-		return run(command, deps, args[0], repos, task)
+		selected, err := selectOrchestrator(orchestrator)
+		if err != nil {
+			return err
+		}
+		return run(command, deps, args[0], selected, repos, task)
 	}
 	return command
 }
 
-func run(command *cobra.Command, deps Dependencies, raw string, repos []string, task batch.Task) error {
+func selectOrchestrator(requested string) (string, error) {
+	switch requested {
+	case "rex", "herdr":
+		return requested, nil
+	case "auto":
+		for _, name := range []string{"rex", "herdr"} {
+			if _, err := exec.LookPath(name); err == nil {
+				return name, nil
+			}
+		}
+		if _, err := exec.LookPath("herdr-app"); err == nil {
+			return "herdr", nil
+		}
+		return "", errors.New("foreach requires rex or herdr on PATH (Herdr Desktop uses herdr-app)")
+	default:
+		return "", fmt.Errorf("unknown orchestrator %q (available: auto, rex, herdr)", requested)
+	}
+}
+
+func run(command *cobra.Command, deps Dependencies, raw, orchestrator string, repos []string, task batch.Task) error {
 	launch := func(name string, members []timber.WorktreeRef) error {
-		return batch.Run(command.Context(), deps.Runtime.NewCommand, deps.Runtime.WorktreeRoot, name, members, task, command.InOrStdin(), command.OutOrStdout())
+		return batch.Run(command.Context(), deps.Runtime.NewCommand, deps.Runtime.WorktreeRoot, name, orchestrator, members, task, command.InOrStdin(), command.OutOrStdout())
 	}
 	if len(repos) == 0 {
 		members, err := deps.Runtime.BatchWorktrees(raw)
@@ -136,15 +157,15 @@ func agentTask(command *cobra.Command, args []string, agent string) (batch.Task,
 	return batch.Task{Agent: agent, Prompt: prompt}, nil
 }
 
-// NewWorker supplies the executable Rex launches inside each terminal.
+// NewWorker supplies the executable the orchestrator launches inside each terminal.
 func NewWorker() *cobra.Command {
-	var resultPath string
+	var resultPath, herdrTab string
 	var statusID string
 	var commandTab bool
 	var agentTab bool
 	command := new(cobra.Command{
 		Use:    batch.WorkerCommand + " <directory> <socket> -- <command> [args...]",
-		Short:  "Run a batch job inside its Rex terminal",
+		Short:  "Run a batch job inside its terminal",
 		Hidden: true,
 		Args:   cobra.MinimumNArgs(2),
 		RunE: func(command *cobra.Command, args []string) error {
@@ -157,14 +178,15 @@ func NewWorker() *cobra.Command {
 				}
 			}
 			if cmp.Or(commandTab, agentTab) {
-				return batch.RunTab(command.Context(), args[0], args[1], resultPath, statusID, agentTab, args[2:], command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr())
+				return batch.RunTab(command.Context(), args[0], args[1], resultPath, statusID, herdrTab, agentTab, args[2:], command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr())
 			}
 			return batch.RunWorker(args[0], args[1], statusID, resultPath, args[2:], command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr())
 		},
 	})
+	command.Flags().StringVar(&herdrTab, "herdr-tab", "", "Herdr terminal key")
 	command.Flags().StringVar(&resultPath, "result-path", "", "Record the command result before opening an interactive shell")
 	command.Flags().StringVar(&statusID, "status-id", "timber", "Rex program status ID")
-	command.Flags().BoolVar(&commandTab, "command-tab", false, "Keep the Rex terminal available for more commands")
-	command.Flags().BoolVar(&agentTab, "agent-tab", false, "Keep the Rex terminal available for more agent conversations")
+	command.Flags().BoolVar(&commandTab, "command-tab", false, "Keep the terminal available for more commands")
+	command.Flags().BoolVar(&agentTab, "agent-tab", false, "Keep the terminal available for more agent conversations")
 	return command
 }

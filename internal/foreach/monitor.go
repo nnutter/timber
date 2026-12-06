@@ -24,10 +24,18 @@ import (
 
 const pollInterval = time.Second
 
-// Run dispatches jobs to a dedicated Rex session. An interactive caller can
+// Run dispatches jobs to a dedicated batch session. An interactive caller can
 // submit more jobs from the dashboard until they leave it.
-func Run(ctx context.Context, command Command, root, name string, members []timber.WorktreeRef, task Task, input io.Reader, output io.Writer) error {
-	run, err := initialRun(ctx, command, root, name, members, task, input)
+func Run(ctx context.Context, command Command, root, name, orchestrator string, members []timber.WorktreeRef, task Task, input io.Reader, output io.Writer) error {
+	backend := batchRun{command: command}
+	if orchestrator == "herdr" {
+		client, err := newHerdrClient(ctx, command)
+		if err != nil {
+			return err
+		}
+		backend.herdr = client
+	}
+	run, err := initialRun(ctx, backend, root, name, members, task, input)
 	if err != nil {
 		return err
 	}
@@ -35,8 +43,8 @@ func Run(ctx context.Context, command Command, root, name string, members []timb
 	if sig, ok := process.InterruptSignal(ctx); ok {
 		return run.forwardInterrupt(ctx, run.jobs, sig)
 	}
-	dispatch := func(ctx context.Context, targets []timber.WorktreeRef, next Task) (rexRun, error) {
-		return startRex(ctx, command, root, name, targets, next)
+	dispatch := func(ctx context.Context, targets []timber.WorktreeRef, next Task) (batchRun, error) {
+		return startBatch(ctx, backend, root, name, targets, next)
 	}
 	run, detached, watchErr := watch(ctx, run, batchLabel(name), members, task.Agent, dispatch, input, output)
 	if sig, ok := process.InterruptSignal(ctx); ok {
@@ -46,10 +54,10 @@ func Run(ctx context.Context, command Command, root, name string, members []timb
 		return context.Cause(ctx)
 	}
 	if watchErr != nil {
-		return fmt.Errorf("monitor Rex session: %w", watchErr)
+		return fmt.Errorf("monitor %s: %w", backend.location(), watchErr)
 	}
 	if detached {
-		_, err := fmt.Fprintln(output, "Detached from Rex session")
+		_, err := fmt.Fprintln(output, "Detached from "+backend.location())
 		return err
 	}
 	if len(run.jobs) == 0 {
@@ -59,17 +67,17 @@ func Run(ctx context.Context, command Command, root, name string, members []timb
 	return errors.Join(jobFailures(run.jobs), err)
 }
 
-func initialRun(ctx context.Context, command Command, root, name string, members []timber.WorktreeRef, task Task, input io.Reader) (rexRun, error) {
+func initialRun(ctx context.Context, run batchRun, root, name string, members []timber.WorktreeRef, task Task, input io.Reader) (batchRun, error) {
 	if !task.empty() {
-		return startRex(ctx, command, root, name, members, task)
+		return startBatch(ctx, run, root, name, members, task)
 	}
 	if !terminal.IsInteractive(input) {
-		return rexRun{}, errors.New("foreach dashboard requires a terminal; pass a command or an agent prompt for redirected input")
+		return batchRun{}, errors.New("foreach dashboard requires a terminal; pass a command or an agent prompt for redirected input")
 	}
-	return rexRun{command: command}, nil
+	return run, nil
 }
 
-func watch(ctx context.Context, run rexRun, label string, members []timber.WorktreeRef, agent string, dispatch func(context.Context, []timber.WorktreeRef, Task) (rexRun, error), input io.Reader, output io.Writer) (rexRun, bool, error) {
+func watch(ctx context.Context, run batchRun, label string, members []timber.WorktreeRef, agent string, dispatch func(context.Context, []timber.WorktreeRef, Task) (batchRun, error), input io.Reader, output io.Writer) (batchRun, bool, error) {
 	if !terminal.IsInteractive(input) {
 		run.jobs = watchText(ctx, run)
 		return run, false, nil
@@ -113,7 +121,7 @@ func watch(ctx context.Context, run rexRun, label string, members []timber.Workt
 	return screen.run, screen.detached, err
 }
 
-func watchText(ctx context.Context, run rexRun) []job {
+func watchText(ctx context.Context, run batchRun) []job {
 	jobs := run.jobs
 	for pending(jobs) {
 		jobs = run.refresh(ctx, jobs)
@@ -130,14 +138,14 @@ func watchText(ctx context.Context, run rexRun) []job {
 }
 
 type monitor struct {
-	run       rexRun
+	run       batchRun
 	label     string
 	members   []timber.WorktreeRef
 	selection worktreeSelection
 	rows      []worktreeStatus
 	ctx       context.Context
 	agent     string
-	dispatch  func(context.Context, []timber.WorktreeRef, Task) (rexRun, error)
+	dispatch  func(context.Context, []timber.WorktreeRef, Task) (batchRun, error)
 	editor    textarea.Model
 	mode      promptMode
 	table     viewport.Model
@@ -161,7 +169,7 @@ type (
 	refreshMessage  struct{ round int }
 	signalMessage   struct{ err error }
 	dispatchMessage struct {
-		run rexRun
+		run batchRun
 		err error
 	}
 )
@@ -427,6 +435,9 @@ func (m *monitor) submitTask(task Task, targets []timber.WorktreeRef) tea.Cmd {
 	}
 	m.round++
 	m.notice = "Submitting to Rex…"
+	if m.run.herdr.active() {
+		m.notice = "Submitting to Herdr…"
+	}
 	request := new(submission{done: make(chan struct{})})
 	m.inflight = request
 	ctx, dispatch := m.ctx, m.dispatch
@@ -495,7 +506,7 @@ func inputTask(text, agent string) (Task, error) {
 	return Task{Agent: agent, Prompt: text}, nil
 }
 
-func readDashboard(ctx context.Context, run rexRun, label string, members []timber.WorktreeRef) ([]worktreeStatus, string, error) {
+func readDashboard(ctx context.Context, run batchRun, label string, members []timber.WorktreeRef) ([]worktreeStatus, string, error) {
 	if run.session == "" {
 		session, err := locateBatchSession(ctx, run, label, "")
 		if err != nil {

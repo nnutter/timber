@@ -23,7 +23,7 @@ type worktreeStatus struct {
 	command paneStatus
 }
 
-func observeWorktrees(ctx context.Context, run rexRun, members []timber.WorktreeRef, legacyAgents map[string]string) ([]worktreeStatus, error) {
+func observeWorktrees(ctx context.Context, run batchRun, members []timber.WorktreeRef, legacyAgents map[string]string) ([]worktreeStatus, error) {
 	panes, err := findWorktreePanes(ctx, run)
 	if err != nil {
 		return nil, err
@@ -59,12 +59,12 @@ func legacyAgentBlock(agents map[string]string, directory string) string {
 	return ""
 }
 
-func observeAgent(ctx context.Context, run rexRun, block, directory string) paneStatus {
+func observeAgent(ctx context.Context, run batchRun, block, directory string) paneStatus {
 	if block == "" {
 		return paneStatus{state: "idle"}
 	}
 	var process terminalProcess
-	if err := run.blockCall(ctx, block, &process, "process"); err != nil {
+	if err := run.process(ctx, block, &process); err != nil {
 		return paneStatus{state: "unknown"}
 	}
 	if !process.running() {
@@ -82,6 +82,9 @@ func observeAgent(ctx context.Context, run rexRun, block, directory string) pane
 		return paneStatus{state: "error"}
 	}
 	name := agentName(lifecycle.ID, directory)
+	if run.herdr.active() {
+		return run.herdr.observeAgent(ctx, block, name)
+	}
 	if reported.State != "" {
 		return paneStatus{state: reported.State, agent: name}
 	}
@@ -120,7 +123,7 @@ func agentRecords(records []programStatus) (programStatus, programStatus) {
 	return lifecycle, reported
 }
 
-func observeCommand(ctx context.Context, run rexRun, block string) paneStatus {
+func observeCommand(ctx context.Context, run batchRun, block string) paneStatus {
 	if block == "" {
 		return paneStatus{state: "idle"}
 	}

@@ -20,7 +20,7 @@ import (
 	"github.com/nnutter/timber/internal/timber"
 )
 
-// Command builds a Rex client command in Timber's environment.
+// Command builds an orchestrator client command in Timber's environment.
 type Command func(context.Context, string, ...string) *exec.Cmd
 
 // Task is either a command or a prompt for an interactive agent.
@@ -81,8 +81,9 @@ func (j job) sameLane(other job) bool {
 
 func (j job) tracksShell() bool { return !j.shellAt.IsZero() }
 
-type rexRun struct {
+type batchRun struct {
 	command Command
+	herdr   herdrClient
 	session string
 	jobs    []job
 	results string
@@ -98,14 +99,13 @@ type rexSession struct {
 	Windows []rexWindow `json:"initial_windows"`
 }
 
-func startRex(ctx context.Context, command Command, root, name string, members []timber.WorktreeRef, task Task) (rexRun, error) {
+func startBatch(ctx context.Context, run batchRun, root, name string, members []timber.WorktreeRef, task Task) (batchRun, error) {
 	executable, err := os.Executable()
 	if err != nil {
-		return rexRun{}, fmt.Errorf("find Timber executable: %w", err)
+		return batchRun{}, fmt.Errorf("find Timber executable: %w", err)
 	}
-	run := rexRun{command: command}
 	label := batchLabel(name)
-	lock, err := lockRexSession(ctx, root, label)
+	lock, err := lockBatchSession(ctx, root, label)
 	if err != nil {
 		return run, err
 	}
@@ -125,7 +125,7 @@ func startRex(ctx context.Context, command Command, root, name string, members [
 			socket:   filepath.Join(os.TempDir(), "timber-"+token, "s"),
 			statusID: "timber",
 		}
-		// Let a launch already sent to Rex return its block ID so an OS signal
+		// Let an in-flight launch return its terminal ID so an OS signal
 		// can reach a worker started just before the interruption.
 		launchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		item.result = filepath.Join(run.results, token)
@@ -170,12 +170,12 @@ type terminalExit struct {
 	Error string `json:"error"`
 }
 
-func (r rexRun) blockCall(ctx context.Context, block string, result any, method string, args ...string) error {
+func (r batchRun) blockCall(ctx context.Context, block string, result any, method string, args ...string) error {
 	options := []string{"call", "-s", r.session, "-b", block, "--autostart=false", method}
 	return r.call(ctx, result, "block", append(options, args...)...)
 }
 
-func (r rexRun) call(ctx context.Context, result any, operation string, args ...string) error {
+func (r batchRun) call(ctx context.Context, result any, operation string, args ...string) error {
 	command := r.command(ctx, "rex", append([]string{operation}, args...)...)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
@@ -191,13 +191,25 @@ func (r rexRun) call(ctx context.Context, result any, operation string, args ...
 	return nil
 }
 
-func (r rexRun) forwardInterrupt(ctx context.Context, jobs []job, sig syscall.Signal) error {
+func (r batchRun) forwardInterrupt(ctx context.Context, jobs []job, sig syscall.Signal) error {
 	signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	return errors.Join(context.Cause(ctx), r.signal(signalCtx, jobs, sig))
 }
 
-func (r rexRun) jobError(ctx context.Context, item *job, exit terminalExit) error {
+func (r batchRun) herdrStatusPath(block string) string {
+	return filepath.Join(filepath.Dir(commandTabSocket(r.tabKey(block))), "status")
+}
+
+func (r batchRun) herdrStatuses(block string) ([]programStatus, error) {
+	records, err := readHerdrStatus(r.herdrStatusPath(block))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return records, err
+}
+
+func (r batchRun) jobError(ctx context.Context, item *job, exit terminalExit) error {
 	fallback := cmp.Or(exit.Error, fmt.Sprintf("exit status %d", exit.Code))
 	statuses, err := r.statuses(ctx, item.block)
 	if err == nil {
@@ -210,7 +222,7 @@ func (r rexRun) jobError(ctx context.Context, item *job, exit terminalExit) erro
 	return errors.New(fallback)
 }
 
-func (r *rexRun) launch(ctx context.Context, sessionLabel string, member timber.WorktreeRef, executable string, item job, task Task) (string, error) {
+func (r *batchRun) launch(ctx context.Context, sessionLabel string, member timber.WorktreeRef, executable string, item job, task Task) (string, error) {
 	panes := r.panes[member.Repo]
 	role, anchor, direction := commandPaneLabel, panes.agent, "right"
 	flag := "--command-tab"
@@ -220,6 +232,9 @@ func (r *rexRun) launch(ctx context.Context, sessionLabel string, member timber.
 	}
 	if anchor == "" {
 		anchor = panes.anchor
+	}
+	if r.herdr.active() {
+		return launchHerdr(ctx, r, sessionLabel, member, executable, item, task, role, anchor, direction)
 	}
 	opts := r.windowOptions(sessionLabel, member, anchor, direction)
 	opts = append(opts, "--", executable, WorkerCommand, "--status-id", item.statusID, flag, "--result-path", item.result)
@@ -242,7 +257,17 @@ func (r *rexRun) launch(ctx context.Context, sessionLabel string, member timber.
 	return block, waitForCommandTab(ctx, *r, block)
 }
 
-func (r *rexRun) newWindow(ctx context.Context, first bool, opts []string) (rexWindow, error) {
+func (r batchRun) location() string {
+	if r.herdr.desktop != nil {
+		return "Herdr Desktop space"
+	}
+	if r.herdr.active() {
+		return "Herdr workspace"
+	}
+	return "Rex session"
+}
+
+func (r *batchRun) newWindow(ctx context.Context, first bool, opts []string) (rexWindow, error) {
 	if first {
 		var session rexSession
 		if err := r.call(ctx, &session, opts[0], opts[1:]...); err != nil {
@@ -262,7 +287,7 @@ func (r *rexRun) newWindow(ctx context.Context, first bool, opts []string) (rexW
 	return window, err
 }
 
-func (r *rexRun) prepare(ctx context.Context, label, agent string) (map[string]string, error) {
+func (r *batchRun) prepare(ctx context.Context, label, agent string) (map[string]string, error) {
 	id, err := findBatchSession(ctx, *r, label, agent)
 	if err != nil {
 		return nil, err
@@ -286,13 +311,20 @@ func (r *rexRun) prepare(ctx context.Context, label, agent string) (map[string]s
 	return active, nil
 }
 
-func (r rexRun) refresh(ctx context.Context, jobs []job) []job {
+func (r batchRun) process(ctx context.Context, block string, process *terminalProcess) error {
+	if r.herdr.active() {
+		return r.herdr.process(ctx, block, process)
+	}
+	return r.blockCall(ctx, block, process, "process")
+}
+
+func (r batchRun) refresh(ctx context.Context, jobs []job) []job {
 	return updateJobs(jobs, func(item *job) {
 		if item.tracksShell() && refreshShellJob(ctx, r, item) {
 			return
 		}
 		var process terminalProcess
-		err := r.blockCall(ctx, item.block, &process, "process")
+		err := r.process(ctx, item.block, &process)
 		if ctx.Err() != nil {
 			return
 		}
@@ -314,12 +346,22 @@ func (r rexRun) refresh(ctx context.Context, jobs []job) []job {
 	})
 }
 
-func (r rexRun) signal(ctx context.Context, jobs []job, sig syscall.Signal) error {
+func (r batchRun) sendKey(ctx context.Context, block, key string) error {
+	if desktop := r.herdr.desktop; desktop != nil {
+		return desktop.decode(ctx, nil, desktop.core, "keys", block, key)
+	}
+	if r.herdr.active() {
+		return r.herdr.call(ctx, nil, "pane", "send-keys", block, key)
+	}
+	return r.call(ctx, nil, "send-key", "-s", r.session, "-b", block, "--autostart=false", key)
+}
+
+func (r batchRun) signal(ctx context.Context, jobs []job, sig syscall.Signal) error {
 	results := updateJobs(jobs, func(item *job) {
 		if item.ownsWorker() {
 			item.err = signalWorker(ctx, item.socket, sig)
 		} else if item.tracksShell() && isInterrupt(sig) {
-			item.err = r.call(ctx, nil, "send-key", "-s", r.session, "-b", item.block, "--autostart=false", "ctrl+c")
+			item.err = r.sendKey(ctx, item.block, "ctrl+c")
 		}
 	})
 	var failures []error
@@ -337,7 +379,10 @@ func (r rexRun) signal(ctx context.Context, jobs []job, sig syscall.Signal) erro
 	return errors.Join(failures...)
 }
 
-func (r rexRun) statuses(ctx context.Context, block string) ([]programStatus, error) {
+func (r batchRun) statuses(ctx context.Context, block string) ([]programStatus, error) {
+	if r.herdr.active() {
+		return r.herdrStatuses(block)
+	}
 	var status struct {
 		Records []programStatus `json:"records"`
 	}
@@ -345,7 +390,7 @@ func (r rexRun) statuses(ctx context.Context, block string) ([]programStatus, er
 	return status.Records, err
 }
 
-func (r *rexRun) submit(ctx context.Context, label string, member timber.WorktreeRef, executable string, item *job, task Task, active string) {
+func (r *batchRun) submit(ctx context.Context, label string, member timber.WorktreeRef, executable string, item *job, task Task, active string) {
 	if task.Shell != "" {
 		r.submitShell(ctx, label, member, executable, item, task.Shell)
 		return
@@ -363,7 +408,7 @@ func (r *rexRun) submit(ctx context.Context, label string, member timber.Worktre
 	}
 	if block != "" {
 		request := tabCommand{Directory: member.Path, Signal: item.socket, Result: item.result, Arguments: task.arguments(), StatusID: item.statusID}
-		sent, err := sendTabCommand(ctx, block, request)
+		sent, err := sendTabCommand(ctx, r.tabKey(block), request)
 		if err != nil {
 			item.block, item.err, item.done, item.result = block, err, true, ""
 			return
@@ -379,12 +424,12 @@ func (r *rexRun) submit(ctx context.Context, label string, member timber.Worktre
 	}
 }
 
-func (r *rexRun) submitShell(ctx context.Context, label string, member timber.WorktreeRef, executable string, item *job, command string) {
+func (r *batchRun) submitShell(ctx context.Context, label string, member timber.WorktreeRef, executable string, item *job, command string) {
 	item.block = r.panes[member.Repo].command
 	item.socket, item.result, item.done = "", "", true
 	if item.block != "" {
 		var process terminalProcess
-		if item.err = r.blockCall(ctx, item.block, &process, "process"); item.err != nil {
+		if item.err = r.process(ctx, item.block, &process); item.err != nil {
 			return
 		}
 		if process.LastExit != nil {
@@ -409,7 +454,17 @@ func (r *rexRun) submitShell(ctx context.Context, label string, member timber.Wo
 	}
 }
 
-func (r rexRun) windowOptions(sessionLabel string, member timber.WorktreeRef, anchor, direction string) []string {
+func (r batchRun) tabKey(block string) string {
+	if desktop := r.herdr.desktop; desktop != nil {
+		return desktop.key + block
+	}
+	if r.herdr.active() {
+		return "herdr:" + r.herdr.socket + ":" + block
+	}
+	return block
+}
+
+func (r batchRun) windowOptions(sessionLabel string, member timber.WorktreeRef, anchor, direction string) []string {
 	opts := []string{"window", "new", "-s", r.session, "--focus=false"}
 	first := r.session == ""
 	if first {

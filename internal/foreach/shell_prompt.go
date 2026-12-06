@@ -51,9 +51,25 @@ _timber_foreach_prompt_request() {
 }
 zle -F "$_timber_prompt_in" _timber_foreach_prompt_request
 
+typeset -g _timber_foreach_status_path=${TIMBER_FOREACH_STATUS_PATH-}
+unset TIMBER_FOREACH_STATUS_PATH
+
+_timber_foreach_status() {
+	local state=$1 message=$2 details
+	if [[ -n $_timber_foreach_status_path ]]; then
+		printf '%s\n%s\n%s' timber "$state" "$message" > "${_timber_foreach_status_path}.shell.tmp" &&
+			command mv -f -- "${_timber_foreach_status_path}.shell.tmp" "$_timber_foreach_status_path"
+	else
+		if [[ -n $message ]]; then
+			details=$(printf '%s' "$message" | command base64)
+		fi
+		printf '\033]7501;id=timber:state=%s:app=timber:msg=%s\033\\' "$state" "$details"
+	fi
+}
+
 _timber_foreach_preexec() {
 	_timber_foreach_command_active=1
-	printf '\033]7501;id=timber:state=working:app=timber:msg=\033\\'
+	_timber_foreach_status working ""
 }
 
 _timber_foreach_precmd() {
@@ -61,10 +77,9 @@ _timber_foreach_precmd() {
 	(( ${_timber_foreach_command_active:-0} )) || return 0
 	_timber_foreach_command_active=0
 	if (( code == 0 )); then
-		printf '\033]7501;id=timber:state=done:app=timber:msg=\033\\'
+		_timber_foreach_status done ""
 	else
-		local details=$(printf 'exit status %d' "$code" | command base64)
-		printf '\033]7501;id=timber:state=error:app=timber:msg=%s\033\\' "$details"
+		_timber_foreach_status error "exit status $code"
 	fi
 }
 
@@ -108,7 +123,7 @@ func (p *shellPrompt) query(request string, timeout time.Duration) bool {
 }
 
 // startPromptShell wires a private control pipe into ZLE, leaving terminal input to the user.
-func startPromptShell(shell *exec.Cmd, directory string) (*shellPrompt, error) {
+func startPromptShell(shell *exec.Cmd, directory, statusPath string) (*shellPrompt, error) {
 	paths := map[string]string{".zshenv": zshEnvironment, ".zshrc": zshPrompt}
 	for name, script := range paths {
 		if err := os.WriteFile(filepath.Join(directory, name), []byte(script), 0o600); err != nil {
@@ -128,7 +143,7 @@ func startPromptShell(shell *exec.Cmd, directory string) (*shellPrompt, error) {
 
 	prompt := new(shellPrompt{request: requestWrite, reply: replyRead, active: true})
 	shell.ExtraFiles = []*os.File{requestRead, replyWrite}
-	shell.Env = append(os.Environ(), "ZDOTDIR="+directory)
+	shell.Env = append(os.Environ(), "ZDOTDIR="+directory, "TIMBER_FOREACH_STATUS_PATH="+statusPath)
 	if original, ok := os.LookupEnv("ZDOTDIR"); ok {
 		shell.Env = append(shell.Env, "TIMBER_FOREACH_ZDOTDIR="+original)
 	}

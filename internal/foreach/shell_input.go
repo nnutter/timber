@@ -14,7 +14,7 @@ import (
 
 var rexCursorPosition = regexp.MustCompile(`\x1b\[([0-9]+);([0-9]+)H$`)
 
-func dispatchShellInput(ctx context.Context, run rexRun, block, directory, command string, fresh bool) (bool, error) {
+func dispatchShellInput(ctx context.Context, run batchRun, block, directory, command string, fresh bool) (bool, error) {
 	var tracked bool
 	ticks := time.Tick(50 * time.Millisecond)
 	for {
@@ -32,6 +32,9 @@ func dispatchShellInput(ctx context.Context, run rexRun, block, directory, comma
 		case <-ticks:
 		}
 	}
+	if run.herdr.active() {
+		return tracked, run.herdr.runInput(ctx, block, command)
+	}
 	input, err := pasteTerminalInput(ctx, run, block, command)
 	if err != nil {
 		return false, err
@@ -39,27 +42,34 @@ func dispatchShellInput(ctx context.Context, run rexRun, block, directory, comma
 	return tracked, writeTerminalInput(ctx, run, block, input)
 }
 
-func checkShellInput(ctx context.Context, run rexRun, block, directory string, fresh bool) (bool, error) {
-	var process terminalProcess
-	if err := run.blockCall(ctx, block, &process, "process"); err != nil {
-		return false, err
-	}
-	if !foregroundShell(process) {
-		return false, errors.New("the Rex command pane is busy or its shell has exited")
-	}
-	marker := filepath.Join(filepath.Dir(commandTabSocket(block)), shellInputMarker)
+func checkShellInput(ctx context.Context, run batchRun, block, directory string, fresh bool) (bool, error) {
+	marker := filepath.Join(filepath.Dir(commandTabSocket(run.tabKey(block))), shellInputMarker)
 	if _, err := os.Stat(marker); err == nil {
-		ready, err := sendTabCommand(ctx, block, tabCommand{Directory: directory, CheckPrompt: true})
+		ready, err := sendTabCommand(ctx, run.tabKey(block), tabCommand{Directory: directory, CheckPrompt: true})
 		if err != nil {
 			return false, err
 		}
 		if !ready {
-			return false, errors.New("the Rex shell is unavailable")
+			return false, errors.New("the shell is unavailable")
 		}
 		return true, nil
 	}
+	var process terminalProcess
+	if err := run.process(ctx, block, &process); err != nil {
+		return false, err
+	}
+	if !foregroundShell(process) {
+		return false, errors.New("the command pane is busy or its shell has exited")
+	}
 	if fresh && isZsh(process.Foreground) {
 		return false, errors.New("waiting for the Zsh prompt to become ready")
+	}
+	if run.herdr.desktop != nil {
+		// Core checks for unfinished input before each send.
+		return false, nil
+	}
+	if run.herdr.active() {
+		return false, run.herdr.checkPrompt(ctx, block)
 	}
 	return false, checkOlderPrompt(ctx, run, block)
 }
@@ -83,7 +93,7 @@ func foregroundShell(process terminalProcess) bool {
 	}
 }
 
-func checkOlderPrompt(ctx context.Context, run rexRun, block string) error {
+func checkOlderPrompt(ctx context.Context, run batchRun, block string) error {
 	var screen struct {
 		Content string `json:"content"`
 	}
@@ -117,7 +127,7 @@ func hasShellPromptSuffix(text string) bool {
 	return strings.HasSuffix(text, "$") || strings.HasSuffix(text, "%") || strings.HasSuffix(text, "#") || strings.HasSuffix(text, ">") || strings.HasSuffix(text, "❯")
 }
 
-func refreshShellJob(ctx context.Context, run rexRun, item *job) bool {
+func refreshShellJob(ctx context.Context, run batchRun, item *job) bool {
 	records, err := run.statuses(ctx, item.block)
 	if err != nil {
 		return false

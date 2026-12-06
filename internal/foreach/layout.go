@@ -38,9 +38,12 @@ func (p *worktreePanes) add(id, label string) {
 	}
 }
 
-func findWorktreePanes(ctx context.Context, run rexRun) (map[string]worktreePanes, error) {
+func findWorktreePanes(ctx context.Context, run batchRun) (map[string]worktreePanes, error) {
 	if run.session == "" {
 		return nil, nil
+	}
+	if run.herdr.active() {
+		return run.herdr.worktreePanes(ctx, run.session)
 	}
 	var layout struct {
 		Windows []struct {
@@ -72,7 +75,7 @@ func findWorktreePanes(ctx context.Context, run rexRun) (map[string]worktreePane
 	return tabs, nil
 }
 
-func findBatchSession(ctx context.Context, run rexRun, label, agent string) (string, error) {
+func findBatchSession(ctx context.Context, run batchRun, label, agent string) (string, error) {
 	session, err := locateBatchSession(ctx, run, label, agent)
 	if err != nil {
 		return "", err
@@ -102,7 +105,11 @@ type listedSession struct {
 	Label string `json:"label"`
 }
 
-func locateBatchSession(ctx context.Context, run rexRun, label, agent string) (batchSession, error) {
+func locateBatchSession(ctx context.Context, run batchRun, label, agent string) (batchSession, error) {
+	if run.herdr.active() {
+		id, err := run.herdr.findWorkspace(ctx, label)
+		return batchSession{id: id}, err
+	}
 	var listing struct {
 		Sessions []listedSession `json:"sessions"`
 	}
@@ -128,7 +135,7 @@ func locateBatchSession(ctx context.Context, run rexRun, label, agent string) (b
 	return batchSession{id: id, legacy: true}, err
 }
 
-func legacyAgentSession(ctx context.Context, run rexRun, sessions []listedSession, base, selected string) (batchSession, error) {
+func legacyAgentSession(ctx context.Context, run batchRun, sessions []listedSession, base, selected string) (batchSession, error) {
 	names := AgentNames()
 	if selected != "" {
 		names = []string{selected}
