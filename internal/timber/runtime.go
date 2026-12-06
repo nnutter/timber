@@ -877,6 +877,11 @@ func (runtime Runtime) StackPush(ctx context.Context, stdin io.Reader, stdout, s
 	return stackPush(ctx, runtime, stdin, stdout, stderr, options)
 }
 
+// StackRebase cascades git rebase across the worktrees of the active stack.
+func (runtime Runtime) StackRebase(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options StackRebaseOptions) error {
+	return stackRebase(ctx, runtime, stdin, stdout, stderr, options)
+}
+
 // StackSubmit publishes the active stack's pull requests with gh stack submit,
 // initializing a stack first if the current worktree is not yet in one.
 func (runtime Runtime) StackSubmit(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options StackSubmitOptions) error {

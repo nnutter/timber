@@ -39,6 +39,7 @@ import (
 	stackadd "github.com/nnutter/timber/internal/cli/stack/add"
 	stackinit "github.com/nnutter/timber/internal/cli/stack/init"
 	stackpush "github.com/nnutter/timber/internal/cli/stack/push"
+	stackrebase "github.com/nnutter/timber/internal/cli/stack/rebase"
 	stacksubmit "github.com/nnutter/timber/internal/cli/stack/submit"
 	cliswitch "github.com/nnutter/timber/internal/cli/switch"
 	clitodo "github.com/nnutter/timber/internal/cli/todo"
@@ -215,6 +216,19 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 					return runtime.StackPush(ctx, stdin, stdout, stderr, timber.StackPushOptions{
 						Remote:   options.Remote,
 						NoAtomic: options.NoAtomic,
+					})
+				},
+			}),
+			stackrebase.New(stackrebase.Dependencies{
+				Rebase: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options stackrebase.Options) error {
+					return runtime.StackRebase(ctx, stdin, stdout, stderr, timber.StackRebaseOptions{
+						Upstack:               options.Upstack,
+						Downstack:             options.Downstack,
+						NoTrunk:               options.NoTrunk,
+						Remote:                options.Remote,
+						CommitterDateIsAuthor: options.CommitterDateIsAuthor,
+						Continue:              options.Continue,
+						Abort:                 options.Abort,
 					})
 				},
 			}),

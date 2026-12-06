@@ -105,3 +105,39 @@ exit 0
 		"stack submit --auto --open",
 	}, readFakeStackGhLog(t, logPath))
 }
+
+func TestStackRebaseCommand(t *testing.T) {
+	t.Parallel()
+
+	env := newTestRepository(t)
+	ghInit, _ := installFakeStackGh(t, "exit 0")
+	env.runtime.GhExecutable = ghInit
+
+	initResult := env.runTimber(t, "stack", "init", at(testRepoName, "part-1"), "part-2")
+	require.NoError(t, initResult.err, initResult.stderr)
+
+	part1Path := env.worktreePath("part-1")
+	part2Path := env.worktreePath("part-2")
+	runGitCommand(t, part1Path, "config", "user.name", "Test User")
+	runGitCommand(t, part1Path, "config", "user.email", "test@example.com")
+	require.NoError(t, os.WriteFile(filepath.Join(part1Path, "p1.txt"), []byte("1\n"), 0o644))
+	runGitCommand(t, part1Path, "add", "p1.txt")
+	runGitCommand(t, part1Path, "commit", "-m", "part 1")
+	require.NoError(t, os.WriteFile(filepath.Join(part2Path, "p2.txt"), []byte("2\n"), 0o644))
+	runGitCommand(t, part2Path, "add", "p2.txt")
+	runGitCommand(t, part2Path, "commit", "-m", "part 2")
+
+	ghView, _ := installFakeStackGh(t, `
+if [ "$1" = "stack" ] && [ "$2" = "view" ]; then
+  printf '%s\n' '{"trunk":"main","currentBranch":"part-1","branches":[{"name":"part-1","isCurrent":true},{"name":"part-2"}]}'
+  exit 0
+fi
+exit 0
+`)
+	env.runtime.CurrentDirectory = part1Path
+	env.runtime.GhExecutable = ghView
+
+	rebaseResult := env.runTimber(t, "stack", "rebase", "--no-trunk")
+	require.NoError(t, rebaseResult.err, rebaseResult.stderr)
+	assert.FileExists(t, filepath.Join(part2Path, "p1.txt"))
+}
