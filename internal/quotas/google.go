@@ -26,6 +26,7 @@ const (
 	googleMissing     = "The Antigravity CLI is not installed: install it, then sign in with agy."
 	googleAuthMissing = "Sign in with the Antigravity CLI (`agy`) to read Google's plan."
 	googleModelsLead  = "Models within this group: "
+	googleModelPrefix = "Gemini 4 "
 	dayWindow         = 24 * time.Hour
 	monthWindow       = 30 * 24 * time.Hour
 )
@@ -289,6 +290,7 @@ func googleSlug(name string) string {
 }
 
 func googleGroupName(groupName string) string {
+	groupName = trimGoogleModelName(groupName)
 	if groupName == "" {
 		return googleName
 	}
@@ -301,11 +303,36 @@ func googleGroupNotes(group map[string]any) []string {
 		return nil
 	}
 	models, found := strings.CutPrefix(description, googleModelsLead)
-	models = strings.TrimSpace(models)
-	if !found || blank(models) {
+	if !found {
 		return nil
 	}
-	return []string{"Models: " + models}
+	formatted := formatGoogleModels(models)
+	if blank(formatted) {
+		return nil
+	}
+	return []string{"Models: " + formatted}
+}
+
+func formatGoogleModels(models string) string {
+	var names []string
+	for model := range strings.SplitSeq(models, ",") {
+		if name := trimGoogleModelName(model); hasText(name) {
+			names = append(names, name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+func trimGoogleModelName(name string) string {
+	name = strings.TrimSpace(name)
+	trimmed, found := strings.CutPrefix(name, googleModelPrefix)
+	if !found {
+		return name
+	}
+	if trimmed = strings.TrimSpace(trimmed); hasText(trimmed) {
+		return trimmed
+	}
+	return name
 }
 
 func agyAuthOutput(output []byte) bool {

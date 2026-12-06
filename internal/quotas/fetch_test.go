@@ -344,11 +344,11 @@ EOF
 	assert.Equal(t, []string{"5 hours", "Week"}, labels(gemini.Limits))
 	assert.InDelta(t, 35.0, gemini.Limits[0].Percent, 1e-9)
 	assert.InDelta(t, 10.0, gemini.Limits[1].Percent, 1e-9)
-	assert.Equal(t, []string{"Models: Gemini 4 Neon, Gemini 3.8 Flash"}, gemini.Notes)
+	assert.Equal(t, []string{"Models: Neon, Gemini 3.8 Flash"}, gemini.Notes)
 
 	argon := snapshot.Reports[1]
 	assert.Equal(t, "google-ai-gemini-4-argon", argon.ID)
-	assert.Equal(t, "Google AI (Gemini 4 Argon)", argon.Name)
+	assert.Equal(t, "Google AI (Argon)", argon.Name)
 	assert.Equal(t, []string{"Week"}, labels(argon.Limits))
 	// A reset time without remaining_fraction represents an exhausted window.
 	assert.InDelta(t, 100.0, argon.Limits[0].Percent, 1e-9)
@@ -357,7 +357,7 @@ EOF
 
 	assert.Equal(t, []string{
 		"Google AI (Gemini Models)",
-		"Google AI (Gemini 4 Argon)",
+		"Google AI (Argon)",
 	}, names(Ordered(snapshot.Reports, now)))
 }
 
