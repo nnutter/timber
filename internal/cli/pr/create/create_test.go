@@ -23,7 +23,6 @@ func TestCreatePassesFlagsAndReportsURL(t *testing.T) {
 		Complete: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 			return nil, cobra.ShellCompDirectiveDefault
 		},
-		RenderStatus: func(message string) string { return message },
 	})
 	command.SetArgs([]string{"feature/pull@owner/timber", "--title", "Add login", "--body", "Body text", "--base", "develop", "--draft"})
 	var stdout, stderr bytes.Buffer
@@ -32,7 +31,7 @@ func TestCreatePassesFlagsAndReportsURL(t *testing.T) {
 
 	require.NoError(t, command.Execute())
 	assert.Equal(t, "https://github.com/owner/timber/pull/7\n", stdout.String())
-	assert.Equal(t, "created pull request https://github.com/owner/timber/pull/7\n", stderr.String())
+	assert.Empty(t, stderr.String())
 	assert.Equal(t, "feature/pull@owner/timber", raw)
 	assert.Equal(t, Draft{Title: "Add login", Body: "Body text", Base: "develop", Draft: true}, draft)
 }
@@ -46,7 +45,6 @@ func TestCreateRequiresTitle(t *testing.T) {
 		Complete: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 			return nil, cobra.ShellCompDirectiveDefault
 		},
-		RenderStatus: func(message string) string { return message },
 	})
 	command.SetArgs([]string{"feature/pull@owner/timber"})
 

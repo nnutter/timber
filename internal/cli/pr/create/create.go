@@ -19,9 +19,8 @@ type Draft struct {
 
 // Dependencies connects the create command to pull request creation.
 type Dependencies struct {
-	Create       func(context.Context, io.Reader, string, Draft) (string, error)
-	Complete     func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective)
-	RenderStatus func(string) string
+	Create   func(context.Context, io.Reader, string, Draft) (string, error)
+	Complete func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective)
 }
 
 // New constructs the command that opens a pull request for a worktree.
@@ -56,12 +55,8 @@ func run(deps Dependencies, draft *Draft) func(*cobra.Command, []string) error {
 		if err != nil {
 			return err
 		}
-		// The URL is the machine-readable result, so it stays plain on stdout;
-		// the styled status goes to stderr like other Timber reports.
-		if _, err := fmt.Fprintln(command.OutOrStdout(), url); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(command.ErrOrStderr(), deps.RenderStatus("created pull request "+url))
+		// The URL is the machine-readable result, so it stays plain on stdout.
+		_, err = fmt.Fprintln(command.OutOrStdout(), url)
 		return err
 	}
 }
