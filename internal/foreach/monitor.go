@@ -22,20 +22,24 @@ import (
 	"github.com/nnutter/timber/internal/timber"
 )
 
-const pollInterval = time.Second
+const (
+	pollInterval      = time.Second
+	queuePollInterval = 250 * time.Millisecond
+)
+
+type waveDispatch func(context.Context, batchRun, []timber.WorktreeRef, Task) (batchRun, error)
 
 // Run dispatches jobs to a dedicated batch session. An interactive caller can
 // submit more jobs from the dashboard until they leave it.
-func Run(ctx context.Context, command Command, root, name, orchestrator string, members []timber.WorktreeRef, task Task, input io.Reader, output io.Writer) error {
-	backend := batchRun{command: command}
-	if orchestrator == "herdr" {
-		client, err := newHerdrClient(ctx, command)
-		if err != nil {
-			return err
-		}
-		backend.herdr = client
+func Run(ctx context.Context, command Command, root, name, orchestrator string, members []timber.WorktreeRef, task Task, limit int, input io.Reader, output io.Writer) error {
+	if limit < 0 {
+		return errors.New("concurrency limit must not be negative")
 	}
-	run, err := initialRun(ctx, backend, root, name, members, task, input)
+	backend, err := newBatchBackend(ctx, command, orchestrator)
+	if err != nil {
+		return err
+	}
+	run, err := initialRun(ctx, backend, root, name, members, task, limit, input)
 	if err != nil {
 		return err
 	}
@@ -43,10 +47,12 @@ func Run(ctx context.Context, command Command, root, name, orchestrator string, 
 	if sig, ok := process.InterruptSignal(ctx); ok {
 		return run.forwardInterrupt(ctx, run.jobs, sig)
 	}
-	dispatch := func(ctx context.Context, targets []timber.WorktreeRef, next Task) (batchRun, error) {
-		return startBatch(ctx, backend, root, name, targets, next)
+	dispatch := func(ctx context.Context, current batchRun, targets []timber.WorktreeRef, next Task) (batchRun, error) {
+		current.jobs = nil
+		current.queue = nil
+		return startBatch(ctx, current, root, name, targets, next)
 	}
-	run, detached, watchErr := watch(ctx, run, batchLabel(name), members, task.Agent, dispatch, input, output)
+	run, detached, watchErr := watch(ctx, run, batchLabel(name), members, task.Agent, limit, dispatch, input, output)
 	if sig, ok := process.InterruptSignal(ctx); ok {
 		return run.forwardInterrupt(ctx, run.jobs, sig)
 	}
@@ -67,9 +73,25 @@ func Run(ctx context.Context, command Command, root, name, orchestrator string, 
 	return errors.Join(jobFailures(run.jobs), err)
 }
 
-func initialRun(ctx context.Context, run batchRun, root, name string, members []timber.WorktreeRef, task Task, input io.Reader) (batchRun, error) {
+func newBatchBackend(ctx context.Context, command Command, orchestrator string) (batchRun, error) {
+	backend := batchRun{command: command}
+	if orchestrator != "herdr" {
+		return backend, nil
+	}
+	client, err := newHerdrClient(ctx, command)
+	if err != nil {
+		return batchRun{}, err
+	}
+	backend.herdr = client
+	return backend, nil
+}
+
+func initialRun(ctx context.Context, run batchRun, root, name string, members []timber.WorktreeRef, task Task, limit int, input io.Reader) (batchRun, error) {
 	if !task.empty() {
-		return startBatch(ctx, run, root, name, members, task)
+		ready, queued := splitWave(members, task, nil, limit)
+		started, err := startBatch(ctx, run, root, name, ready, task)
+		started.queue = queued
+		return started, err
 	}
 	if !terminal.IsInteractive(input) {
 		return batchRun{}, errors.New("foreach dashboard requires a terminal; pass a command or an agent prompt for redirected input")
@@ -77,9 +99,9 @@ func initialRun(ctx context.Context, run batchRun, root, name string, members []
 	return run, nil
 }
 
-func watch(ctx context.Context, run batchRun, label string, members []timber.WorktreeRef, agent string, dispatch func(context.Context, []timber.WorktreeRef, Task) (batchRun, error), input io.Reader, output io.Writer) (batchRun, bool, error) {
+func watch(ctx context.Context, run batchRun, label string, members []timber.WorktreeRef, agent string, limit int, dispatch waveDispatch, input io.Reader, output io.Writer) (batchRun, bool, error) {
 	if !terminal.IsInteractive(input) {
-		run.jobs = watchText(ctx, run)
+		run = watchText(ctx, run, dispatch, limit)
 		return run, false, nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -100,11 +122,14 @@ func watch(ctx context.Context, run batchRun, label string, members []timber.Wor
 		selection: worktreeSelection{disabled: make(map[string]bool)},
 		ctx:       ctx,
 		agent:     agent,
+		limit:     limit,
+		queue:     run.queue,
 		dispatch:  dispatch,
 		editor:    editor,
 		height:    24,
 		table:     viewport.New(viewport.WithWidth(80), viewport.WithHeight(20)),
 	})
+	screen.run.queue = nil
 	screen.run.jobs = dashboardJobs(run.jobs, nil)
 	for _, member := range members {
 		screen.rows = append(screen.rows, worktreeStatus{repo: member.Repo, agent: paneStatus{state: "idle"}, command: paneStatus{state: "idle"}})
@@ -115,26 +140,62 @@ func watch(ctx context.Context, run batchRun, label string, members []timber.Wor
 		<-screen.inflight.done
 		screen.accept(screen.inflight.message)
 	}
+	if screen.draining != nil {
+		<-screen.draining.done
+		screen.acceptQueued(screen.draining.message)
+	}
 	for _, previous := range screen.previous {
 		cleanResults(previous)
 	}
 	return screen.run, screen.detached, err
 }
 
-func watchText(ctx context.Context, run batchRun) []job {
-	jobs := run.jobs
-	for pending(jobs) {
-		jobs = run.refresh(ctx, jobs)
-		if !pending(jobs) {
+func watchText(ctx context.Context, run batchRun, dispatch waveDispatch, limit int) batchRun {
+	for watchPending(run) {
+		run.jobs = run.refresh(ctx, run.jobs)
+		run = drainTextQueue(ctx, run, dispatch, limit)
+		if !watchPending(run) {
 			break
+		}
+		interval := pollInterval
+		if len(run.queue) > 0 {
+			interval = queuePollInterval
 		}
 		select {
 		case <-ctx.Done():
-			return jobs
-		case <-time.After(pollInterval):
+			return run
+		case <-time.After(interval):
 		}
 	}
-	return jobs
+	return run
+}
+
+func watchPending(run batchRun) bool {
+	if pending(run.jobs) {
+		return true
+	}
+	return len(run.queue) > 0
+}
+
+func drainTextQueue(ctx context.Context, run batchRun, dispatch waveDispatch, limit int) batchRun {
+	for len(run.queue) > 0 {
+		if ctx.Err() != nil {
+			return run
+		}
+		members, next, remaining := popQueuedWave(run.queue, run.jobs, limit)
+		if len(members) == 0 {
+			return run
+		}
+		wave, err := dispatch(ctx, run, members, next)
+		run.queue = remaining
+		if err != nil {
+			run.jobs = append(run.jobs, failedWaveJobs(members, next, err)...)
+			continue
+		}
+		run.session, run.results = wave.session, wave.results
+		run.jobs = append(run.jobs, wave.jobs...)
+	}
+	return run
 }
 
 type monitor struct {
@@ -145,7 +206,10 @@ type monitor struct {
 	rows      []worktreeStatus
 	ctx       context.Context
 	agent     string
-	dispatch  func(context.Context, []timber.WorktreeRef, Task) (batchRun, error)
+	limit     int
+	queue     []queuedItem
+	starting  []queuedItem
+	dispatch  waveDispatch
 	editor    textarea.Model
 	mode      promptMode
 	table     viewport.Model
@@ -153,30 +217,10 @@ type monitor struct {
 	notice    string
 	round     int
 	inflight  *submission
+	draining  *submission
 	detached  bool
 	previous  []string
 	picker    *agentPicker
-}
-
-type (
-	jobsMessage struct {
-		round   int
-		jobs    []job
-		rows    []worktreeStatus
-		session string
-		err     error
-	}
-	refreshMessage  struct{ round int }
-	signalMessage   struct{ err error }
-	dispatchMessage struct {
-		run batchRun
-		err error
-	}
-)
-
-type submission struct {
-	done    chan struct{}
-	message dispatchMessage
 }
 
 func (m *monitor) Init() tea.Cmd {
@@ -196,7 +240,11 @@ func (m *monitor) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.refresh()
 		}
 	case dispatchMessage:
-		m.accept(message)
+		if message.fromQueue {
+			m.acceptQueued(message)
+		} else {
+			m.accept(message)
+		}
 		return m, m.refresh()
 	case signalMessage:
 		if message.err != nil {
@@ -213,7 +261,7 @@ func (m *monitor) View() tea.View {
 		view.AltScreen = true
 		return view
 	}
-	m.table.SetContent(renderWorktrees(m.rows, m.run.jobs, m.selection, !m.editor.Focused()))
+	m.table.SetContent(renderWorktrees(m.rows, m.run.jobs, m.queue, m.starting, m.selection, !m.editor.Focused()))
 	footer := "↑/↓ move   space toggle   a enable all   x disable all   tab edit   q detach"
 	if m.editor.Focused() {
 		footer = "INSERT   esc normal   enter submit   alt+enter newline   tab worktrees"
@@ -237,14 +285,20 @@ func (m *monitor) accept(message dispatchMessage) {
 		m.notice = message.err.Error()
 		return
 	}
-	message.run.jobs = mergeDashboardJobs(message.run.jobs, m.run.jobs)
-	if m.run.results != "" {
-		m.previous = append(m.previous, m.run.results)
-	}
-	m.run = message.run
-	m.cleanFinishedResults()
+	m.mergeRun(message.run)
+	m.queue = append(m.queue, message.queued...)
 	m.editor.Reset()
 	m.mode.goTop = false
+}
+
+func (m *monitor) acceptQueued(message dispatchMessage) {
+	m.draining = nil
+	m.starting = nil
+	if message.err != nil {
+		m.notice = message.err.Error()
+		return
+	}
+	m.mergeRun(message.run)
 }
 
 func (m *monitor) cleanFinishedResults() {
@@ -264,8 +318,67 @@ func (m *monitor) cleanFinishedResults() {
 }
 
 func (m *monitor) detach() tea.Cmd {
-	m.detached = pending(m.run.jobs) || m.submitting()
+	m.detached = m.hasPendingWork()
 	return tea.Quit
+}
+
+func (m *monitor) drainQueue() tea.Cmd {
+	if m.draining != nil || m.submitting() {
+		return nil
+	}
+	if len(m.queue) == 0 {
+		return nil
+	}
+	members, next, remaining := popQueuedWave(m.queue, m.effectiveJobs(), m.limit)
+	if len(members) == 0 {
+		return nil
+	}
+	m.queue = remaining
+	m.starting = make([]queuedItem, 0, len(members))
+	for _, member := range members {
+		m.starting = append(m.starting, queuedItem{member: member, task: next})
+	}
+	request := new(submission{done: make(chan struct{})})
+	m.draining = request
+	ctx, current, dispatch := m.ctx, m.run, m.dispatch
+	go func() {
+		run, err := dispatch(ctx, current, members, next)
+		request.message = dispatchMessage{run: run, fromQueue: true, err: err}
+		close(request.done)
+	}()
+	return func() tea.Msg {
+		<-request.done
+		return request.message
+	}
+}
+
+func (m *monitor) effectiveJobs() []job {
+	if len(m.starting) == 0 {
+		return m.run.jobs
+	}
+	effective := make([]job, len(m.run.jobs), len(m.run.jobs)+len(m.starting))
+	copy(effective, m.run.jobs)
+	for _, item := range m.starting {
+		effective = append(effective, job{repo: item.member.Repo, agent: item.isAgent()})
+	}
+	return effective
+}
+
+func (m *monitor) hasPendingWork() bool {
+	if pending(m.run.jobs) {
+		return true
+	}
+	if m.hasQueuedWork() {
+		return true
+	}
+	return m.submitting()
+}
+
+func (m *monitor) hasQueuedWork() bool {
+	if len(m.queue) > 0 {
+		return true
+	}
+	return m.draining != nil
 }
 
 func (m *monitor) key(key tea.KeyPressMsg) tea.Cmd {
@@ -362,6 +475,30 @@ func (m *monitor) keySelection(key tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+func (m *monitor) laneBusyNotice(task Task, targets []timber.WorktreeRef) string {
+	if task.Agent == "" {
+		if commandsPending(m.run.jobs, targets) || queuedTargets(m.queue, targets, false) || queuedTargets(m.starting, targets, false) {
+			return "Wait for the current commands to finish"
+		}
+		return ""
+	}
+	if queuedTargets(m.queue, targets, true) || queuedTargets(m.starting, targets, true) {
+		return "Wait for the current agent prompts to finish"
+	}
+	return ""
+}
+
+func (m *monitor) mergeRun(next batchRun) {
+	next.jobs = mergeDashboardJobs(next.jobs, m.run.jobs)
+	if m.run.results != "" {
+		if m.run.results != next.results {
+			m.previous = append(m.previous, m.run.results)
+		}
+	}
+	m.run = next
+	m.cleanFinishedResults()
+}
+
 func (m *monitor) moveSelection(delta int) {
 	m.selection.cursor = min(len(m.members)-1, max(0, m.selection.cursor+delta))
 	line := 3 + m.selection.cursor*2
@@ -392,6 +529,9 @@ func (m *monitor) resize(size tea.WindowSizeMsg) {
 }
 
 func (m *monitor) send(sig syscall.Signal) tea.Cmd {
+	if isInterrupt(sig) {
+		m.queue = nil
+	}
 	run, ctx := m.run, m.ctx
 	return func() tea.Msg {
 		return signalMessage{err: run.signal(ctx, run.jobs, sig)}
@@ -429,8 +569,16 @@ func (m *monitor) submit() tea.Cmd {
 }
 
 func (m *monitor) submitTask(task Task, targets []timber.WorktreeRef) tea.Cmd {
-	if task.Agent == "" && commandsPending(m.run.jobs, targets) {
-		m.notice = "Wait for the current commands to finish"
+	if message := m.laneBusyNotice(task, targets); message != "" {
+		m.notice = message
+		return nil
+	}
+	ready, queued := splitWave(targets, task, m.effectiveJobs(), m.limit)
+	if len(ready) == 0 {
+		m.queue = append(m.queue, queued...)
+		m.notice = ""
+		m.editor.Reset()
+		m.mode.goTop = false
 		return nil
 	}
 	m.round++
@@ -440,10 +588,10 @@ func (m *monitor) submitTask(task Task, targets []timber.WorktreeRef) tea.Cmd {
 	}
 	request := new(submission{done: make(chan struct{})})
 	m.inflight = request
-	ctx, dispatch := m.ctx, m.dispatch
+	ctx, current, dispatch := m.ctx, m.run, m.dispatch
 	go func() {
-		run, err := dispatch(ctx, targets, task)
-		request.message = dispatchMessage{run: run, err: err}
+		run, err := dispatch(ctx, current, ready, task)
+		request.message = dispatchMessage{run: run, queued: queued, err: err}
 		close(request.done)
 	}()
 	return func() tea.Msg {
@@ -493,7 +641,38 @@ func (m *monitor) updateJobs(message jobsMessage) tea.Cmd {
 			}
 		}
 	}
-	return tea.Tick(pollInterval, func(time.Time) tea.Msg { return refreshMessage{round: message.round} })
+	interval := pollInterval
+	if m.hasQueuedWork() {
+		interval = queuePollInterval
+	}
+	tick := tea.Tick(interval, func(time.Time) tea.Msg { return refreshMessage{round: message.round} })
+	if drain := m.drainQueue(); drain != nil {
+		return tea.Batch(tick, drain)
+	}
+	return tick
+}
+
+type (
+	jobsMessage struct {
+		round   int
+		jobs    []job
+		rows    []worktreeStatus
+		session string
+		err     error
+	}
+	refreshMessage  struct{ round int }
+	signalMessage   struct{ err error }
+	dispatchMessage struct {
+		run       batchRun
+		queued    []queuedItem
+		fromQueue bool
+		err       error
+	}
+)
+
+type submission struct {
+	done    chan struct{}
+	message dispatchMessage
 }
 
 func inputTask(text, agent string) (Task, error) {

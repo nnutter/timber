@@ -40,3 +40,15 @@ func TestSelectOrchestrator(t *testing.T) {
 		})
 	}
 }
+
+func TestJobsFlagValidation(t *testing.T) {
+	t.Parallel()
+	command := New(Dependencies{})
+	flag := command.Flags().Lookup("jobs")
+	require.NotNil(t, flag)
+	require.Equal(t, "4", flag.DefValue)
+
+	command.SetArgs([]string{"wave", "--jobs", "-1", "--", "true"})
+	err := command.Execute()
+	require.ErrorContains(t, err, "--jobs must not be negative")
+}

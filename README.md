@@ -477,6 +477,8 @@ Use `--orchestrator rex` or `--orchestrator herdr` to select one explicitly.
 Use `timber foreach tool-updates --orchestrator herdr` from Herdr Desktop or a running Herdr TUI session.
 Desktop requires `herdr-app` and `herdr-core` (or `hc`) on `PATH`.
 The agent flags are `--antigravity`, `--claude`, `--codex`, `--grok`, `--muse`, and `--pi`.
+Commands and agent prompts run in parallel across worktrees, throttled to 4 active per lane by default (`--jobs` / `-j`; pass `0` for unlimited).
+Agent throttling tracks OSC 7501 program status (and Herdr agent status), releasing a slot when an agent becomes `idle`, `done`, `blocked`, `error`, or exits.
 Run `foreach <name>` in a terminal to open the dashboard before submitting any jobs.
 The dashboard sends plain input to the agents and submits input starting with `!` to the worktrees' interactive shells.
 Choose an agent on the first prompt if the batch has no active agent and no agent flag was passed.

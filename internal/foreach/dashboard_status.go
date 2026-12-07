@@ -139,20 +139,41 @@ func observeCommand(ctx context.Context, run batchRun, block string) paneStatus 
 	return paneStatus{state: "idle"}
 }
 
-func renderWorktrees(rows []worktreeStatus, jobs []job, selection worktreeSelection, focused bool) string {
+func renderWorktrees(rows []worktreeStatus, jobs []job, queue, starting []queuedItem, selection worktreeSelection, focused bool) string {
 	table := display.NewOutputTable("Send", "Worktree", "Agent", "Command", "Command error").BorderRow(true)
 	for index, row := range rows {
-		command := commandStatus(row, jobs)
+		agent := agentStatus(row, queue, starting)
+		command := commandStatus(row, jobs, queue, starting)
 		detail := "none"
 		if command.detail != "" {
 			detail = ansi.Strip(command.detail)
 		}
-		table.Row(selection.marker(index, row.repo, focused), row.repo, renderPaneStatus(row.agent.state), renderPaneStatus(command.state), detail)
+		table.Row(selection.marker(index, row.repo, focused), row.repo, renderPaneStatus(agent.state), renderPaneStatus(command.state), detail)
 	}
 	return table.String()
 }
 
-func commandStatus(row worktreeStatus, jobs []job) paneStatus {
+func agentStatus(row worktreeStatus, queue, starting []queuedItem) paneStatus {
+	if hasQueuedItem(starting, row.repo, true) {
+		return paneStatus{state: "working", agent: row.agent.agent}
+	}
+	if hasQueuedItem(queue, row.repo, true) {
+		return paneStatus{state: "queued", agent: row.agent.agent}
+	}
+	return row.agent
+}
+
+func commandStatus(row worktreeStatus, jobs []job, queue, starting []queuedItem) paneStatus {
+	if hasQueuedItem(starting, row.repo, false) {
+		return paneStatus{state: "working"}
+	}
+	if hasQueuedItem(queue, row.repo, false) {
+		return paneStatus{state: "queued"}
+	}
+	return jobCommandStatus(row, jobs)
+}
+
+func jobCommandStatus(row worktreeStatus, jobs []job) paneStatus {
 	for _, item := range jobs {
 		if item.agent {
 			continue

@@ -105,6 +105,7 @@ type batchRun struct {
 	herdr   herdrClient
 	session string
 	jobs    []job
+	queue   []queuedItem
 	results string
 	panes   map[string]worktreePanes
 }
@@ -273,9 +274,11 @@ func (r *batchRun) prepare(ctx context.Context, label, agent string) (map[string
 			return nil, err
 		}
 	}
-	r.results, err = os.MkdirTemp("", "timber-foreach-")
-	if err != nil {
-		return nil, fmt.Errorf("create foreach results directory: %w", err)
+	if r.results == "" {
+		r.results, err = os.MkdirTemp("", "timber-foreach-")
+		if err != nil {
+			return nil, fmt.Errorf("create foreach results directory: %w", err)
+		}
 	}
 	return active, nil
 }
