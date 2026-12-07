@@ -88,7 +88,7 @@ timber todo @owner/repo --path
 timber todo feature/login@owner/repo --path
 timber todo --json
 
-# Open a GitHub pull request for a pushed branch (title is required).
+# Open a GitHub pull request for a branch (pushes first if fast-forwardable; title is required).
 timber pr create feature/login@owner/repo --title "Add login" --body "Adds login."
 # Merge somewhere other than the branch's upstream, or open a draft:
 timber pr create feature/login@owner/repo --title "Add login" --base develop --draft
@@ -127,7 +127,7 @@ timber move feature/login@owner/repo ../login
    JSON also includes `clean`, `merged`, `upstream`, `ahead`, `behind`, `todoDone`, and `todoTotal`.
 1. For a pull request, only when the user asks for one.
    Verify the branch and its commits first, then run `timber pr create` with an explicit selector, a `--title` that follows the repository's commit subject style, and a `--body` that explains why.
-   The command never pushes: the branch must already be at the worktree's commit on GitHub, and only `github.com` remotes are supported.
+   It pushes the branch first when missing on GitHub or fast-forwardable without changing the upstream, fails without force-pushing if it cannot be fast-forwarded, and supports `github.com` remotes only.
    Report the printed URL.
 1. For a release tag, use `@<repo>` to select the repository from any directory.
    From a managed worktree, the selector can be omitted.
@@ -142,9 +142,8 @@ timber move feature/login@owner/repo ../login
 
 ## Pitfalls and limitations
 
-- `pr create` creates a pull request only; it does not push, change the worktree, or open a browser.
-  Push the branch first with the user's existing Git authentication.
-  A branch that GitHub does not have, or has at a different commit, fails with the `git push` command to run.
+- `pr create` pushes the branch first when GitHub does not have it yet or when GitHub's commit can be fast-forwarded to the worktree's commit; it does not force-push, change the worktree or its upstream, or open a browser.
+  A branch on GitHub that cannot be fast-forwarded fails without pushing.
   The request always names a base repository and a base branch, because GitHub otherwise picks a base, and from a fork it can pick the fork's source repository.
   The repository comes from the branch's upstream remote, so a branch that tracks `upstream/master` opens the pull request on the `upstream` remote's GitHub repository.
   The base branch is the branch's upstream branch, or `--base`.

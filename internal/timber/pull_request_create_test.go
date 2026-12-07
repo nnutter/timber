@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -104,6 +106,7 @@ func preparePullRequestRepository(t *testing.T) (testRepository, Runtime, *fakeG
 	assert.Equal(t, repository.worktreePath(pullRequestBranch), path)
 
 	runGitCommand(t, repository.barePath, "remote", "set-url", remoteName, "git@github.com:owner/timber.git")
+	runGitCommand(t, repository.barePath, "remote", "set-url", "--push", remoteName, repository.remotePath)
 
 	github, server := newFakeGitHub(t)
 	runtime := repository.runtime
@@ -113,14 +116,39 @@ func preparePullRequestRepository(t *testing.T) (testRepository, Runtime, *fakeG
 }
 
 // useForkUpstream points the pull request branch at a second remote, as a
-// GitHub fork workflow does.
-func useForkUpstream(t *testing.T, repository testRepository) {
+// GitHub fork workflow does, and returns the local bare push target for fork.
+func useForkUpstream(t *testing.T, repository testRepository) string {
 	t.Helper()
 
+	forkRemotePath := filepath.Join(resolvedTempDir(t), "fork.git")
+	require.NoError(t, os.CopyFS(forkRemotePath, os.DirFS(repository.remotePath)))
+
 	runGitCommand(t, repository.barePath, "remote", "add", "fork", "git@github.com:contributor/timber.git")
+	runGitCommand(t, repository.barePath, "remote", "set-url", "--push", "fork", forkRemotePath)
 	mainSHA := strings.TrimSpace(runGitCommand(t, repository.barePath, "rev-parse", "main"))
 	runGitCommand(t, repository.barePath, "update-ref", "refs/remotes/fork/main", mainSHA)
 	runGitCommand(t, repository.worktreePath(pullRequestBranch), "branch", "--set-upstream-to", "fork/main", pullRequestBranch)
+	return forkRemotePath
+}
+
+func remoteBranchExists(t *testing.T, remotePath, branch string) bool {
+	t.Helper()
+
+	out := strings.TrimSpace(runGitCommand(t, remotePath, "for-each-ref", "--format=%(objectname)", "refs/heads/"+branch))
+	return out != ""
+}
+
+func remoteBranchSHA(t *testing.T, remotePath, branch string) string {
+	t.Helper()
+
+	return strings.TrimSpace(runGitCommand(t, remotePath, "rev-parse", "refs/heads/"+branch))
+}
+
+func commitEmpty(t *testing.T, worktreePath, message string) string {
+	t.Helper()
+
+	runGitCommand(t, worktreePath, "commit", "--allow-empty", "-m", message)
+	return strings.TrimSpace(runGitCommand(t, worktreePath, "rev-parse", "HEAD"))
 }
 
 // pullRequestUpstream reports the upstream a worktree branch tracks, as
@@ -146,6 +174,8 @@ func TestCreatePullRequestCreatesOnGitHub(t *testing.T) {
 	assert.Equal(t, "https://github.com/owner/timber/pull/7", url)
 	// The command reads the upstream, so it must leave it in place.
 	assert.Equal(t, "origin/main", pullRequestUpstream(t, repository))
+	// GitHub already had headSHA, so no push was needed.
+	assert.False(t, remoteBranchExists(t, repository.remotePath, pullRequestBranch))
 
 	requests := github.recorded()
 	require.Len(t, requests, 2)
@@ -165,19 +195,48 @@ func TestCreatePullRequestCreatesOnGitHub(t *testing.T) {
 	}, created.body)
 }
 
-func TestCreatePullRequestRequiresPushedBranch(t *testing.T) {
-	_, runtime, _ := preparePullRequestRepository(t)
+func TestCreatePullRequestPushesUnpushedBranch(t *testing.T) {
+	repository, runtime, github := preparePullRequestRepository(t)
+	headSHA := commitEmpty(t, repository.worktreePath(pullRequestBranch), "Add feature")
 
-	_, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), PullRequestDraft{
+	url, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), PullRequestDraft{
 		Raw:   at(testRepoName, pullRequestBranch),
 		Title: "Add a pull request command",
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is not on GitHub")
-	assert.Contains(t, err.Error(), "git push origin "+pullRequestBranch)
+	require.NoError(t, err)
+	assert.Equal(t, "https://github.com/owner/timber/pull/7", url)
+	assert.Equal(t, headSHA, remoteBranchSHA(t, repository.remotePath, pullRequestBranch))
+	assert.Equal(t, "origin/main", pullRequestUpstream(t, repository))
+
+	requests := github.recorded()
+	require.Len(t, requests, 2)
+	assert.Equal(t, "POST /repos/owner/timber/pulls", requests[1].method+" "+requests[1].path)
 }
 
-func TestCreatePullRequestRejectsBranchBehindGitHub(t *testing.T) {
+func TestCreatePullRequestFastForwardsBehindBranchOnGitHub(t *testing.T) {
+	repository, runtime, github := preparePullRequestRepository(t)
+	worktreePath := repository.worktreePath(pullRequestBranch)
+	oldSHA := commitEmpty(t, worktreePath, "First commit")
+	runGitCommand(t, worktreePath, "push", remoteName, "refs/heads/"+pullRequestBranch+":refs/heads/"+pullRequestBranch)
+	github.replaceHandler("GET /repos/owner/timber/branches/"+pullRequestBranch, branchHandler(oldSHA))
+
+	headSHA := commitEmpty(t, worktreePath, "Second commit")
+
+	url, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), PullRequestDraft{
+		Raw:   at(testRepoName, pullRequestBranch),
+		Title: "Add a pull request command",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "https://github.com/owner/timber/pull/7", url)
+	assert.Equal(t, headSHA, remoteBranchSHA(t, repository.remotePath, pullRequestBranch))
+	assert.Equal(t, "origin/main", pullRequestUpstream(t, repository))
+
+	requests := github.recorded()
+	require.Len(t, requests, 2)
+	assert.Equal(t, "POST /repos/owner/timber/pulls", requests[1].method+" "+requests[1].path)
+}
+
+func TestCreatePullRequestRejectsNonFastForwardBranch(t *testing.T) {
 	repository, runtime, github := preparePullRequestRepository(t)
 	github.replaceHandler("GET /repos/owner/timber/branches/feature/pull", branchHandler("0000000000000000000000000000000000000000"))
 
@@ -187,7 +246,30 @@ func TestCreatePullRequestRejectsBranchBehindGitHub(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is at 0000000 on GitHub")
+	assert.Contains(t, err.Error(), "cannot be fast-forwarded")
 	assert.Contains(t, err.Error(), strings.TrimSpace(runGitCommand(t, repository.worktreePath(pullRequestBranch), "rev-parse", "--short", "HEAD")))
+	assert.False(t, remoteBranchExists(t, repository.remotePath, pullRequestBranch))
+	assert.Len(t, github.recorded(), 1)
+}
+
+func TestCreatePullRequestRejectsNonFastForwardPush(t *testing.T) {
+	repository, runtime, github := preparePullRequestRepository(t)
+	worktreePath := repository.worktreePath(pullRequestBranch)
+
+	// Push one commit to the remote, then rewrite the local branch so the remote
+	// rejects a non-force push even though GitHub's lookup returned 404.
+	remoteSHA := commitEmpty(t, worktreePath, "Remote commit")
+	runGitCommand(t, worktreePath, "push", remoteName, "refs/heads/"+pullRequestBranch+":refs/heads/"+pullRequestBranch)
+	runGitCommand(t, worktreePath, "commit", "--amend", "--allow-empty", "-m", "Diverged local commit")
+
+	_, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), PullRequestDraft{
+		Raw:   at(testRepoName, pullRequestBranch),
+		Title: "Add a pull request command",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "push branch")
+	assert.Equal(t, remoteSHA, remoteBranchSHA(t, repository.remotePath, pullRequestBranch))
+	assert.Len(t, github.recorded(), 1)
 }
 
 func TestCreatePullRequestRejectsNonGitHubRemote(t *testing.T) {
@@ -288,15 +370,19 @@ func TestCreatePullRequestUsesUpstreamRemoteRepository(t *testing.T) {
 }
 
 func TestCreatePullRequestPushesToUpstreamRemote(t *testing.T) {
-	repository, runtime, _ := preparePullRequestRepository(t)
-	useForkUpstream(t, repository)
+	repository, runtime, github := preparePullRequestRepository(t)
+	forkRemotePath := useForkUpstream(t, repository)
+	headSHA := commitEmpty(t, repository.worktreePath(pullRequestBranch), "Fork commit")
+	github.replaceHandler("POST /repos/contributor/timber/pulls", createdPullRequestHandler("https://github.com/contributor/timber/pull/9"))
 
-	_, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), PullRequestDraft{
+	url, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), PullRequestDraft{
 		Raw:   at(testRepoName, pullRequestBranch),
 		Title: "Add a pull request command",
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "git push fork "+pullRequestBranch)
+	require.NoError(t, err)
+	assert.Equal(t, "https://github.com/contributor/timber/pull/9", url)
+	assert.Equal(t, headSHA, remoteBranchSHA(t, forkRemotePath, pullRequestBranch))
+	assert.False(t, remoteBranchExists(t, repository.remotePath, pullRequestBranch))
 }
 
 func TestCreatePullRequestRequiresTitle(t *testing.T) {

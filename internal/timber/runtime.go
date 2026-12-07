@@ -247,9 +247,10 @@ func (runtime Runtime) CreateManagedWorktree(ctx context.Context, input io.Reade
 // CreatePullRequest opens a GitHub pull request for a managed worktree and
 // returns its browser URL.
 //
-// The command only creates the pull request. It never pushes, so a branch that
-// is missing from GitHub or behind the worktree fails with the push command to
-// run. Only github.com is supported.
+// When the branch is missing from GitHub or behind the worktree and can be
+// fast-forwarded, it pushes the branch first without altering its upstream.
+// A branch that cannot be fast-forwarded fails without force-pushing. Only
+// github.com is supported.
 //
 // Every request names the base repository and the base branch. GitHub otherwise
 // chooses a base, and from a fork it chooses the fork's source repository.
@@ -271,7 +272,7 @@ func (runtime Runtime) CreatePullRequest(ctx context.Context, input io.Reader, d
 		return "", err
 	}
 
-	if err := target.requirePushed(ctx, client); err != nil {
+	if err := target.ensurePushed(ctx, runtime, client); err != nil {
 		return "", err
 	}
 
@@ -1832,7 +1833,15 @@ func (runtime Runtime) pullRequestTarget(input io.Reader, draft PullRequestDraft
 		return pullRequestTarget{}, err
 	}
 
-	return pullRequestTarget{remote: remote, owner: owner, repo: repo, head: head, base: base, headSHA: headSHA}, nil
+	return pullRequestTarget{
+		remote:       remote,
+		owner:        owner,
+		repo:         repo,
+		head:         head,
+		base:         base,
+		headSHA:      headSHA,
+		worktreePath: worktree.Path,
+	}, nil
 }
 
 // Standard-layout worktrees predate explicit name records. An empty name

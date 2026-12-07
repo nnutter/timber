@@ -27,33 +27,56 @@ type PullRequestDraft struct {
 // request would publish.
 type pullRequestTarget struct {
 	// remote is the remote that holds the head branch and the base repository.
-	remote  string
-	owner   string
-	repo    string
-	head    string
-	base    string
-	headSHA string
+	remote       string
+	owner        string
+	repo         string
+	head         string
+	base         string
+	headSHA      string
+	worktreePath string
 }
 
-func (target pullRequestTarget) pushError(problem string) error {
-	return fmt.Errorf("branch %q %s but the worktree is at %s; push it first: git push %s %s",
-		target.head, problem, shortCommit(target.headSHA), target.remote, target.head)
-}
-
-// requirePushed fails unless GitHub already has the worktree's commit on the
-// branch, so a pull request never advertises commits GitHub cannot see.
-func (target pullRequestTarget) requirePushed(ctx context.Context, client *github.Client) error {
+// ensurePushed makes sure GitHub has the worktree's commit on the branch before
+// opening a pull request. It pushes the branch without forcing when GitHub does
+// not have it yet or when GitHub's commit can be fast-forwarded to headSHA.
+func (target pullRequestTarget) ensurePushed(ctx context.Context, runtime Runtime, client *github.Client) error {
 	branch, response, err := client.Repositories.GetBranch(ctx, target.owner, target.repo, target.head, 0)
 	if err != nil {
 		if response != nil && isSame(response.StatusCode, http.StatusNotFound) {
-			return target.pushError("is not on GitHub")
+			return target.pushBranch(ctx, runtime)
 		}
 		return fmt.Errorf("read branch %q from GitHub: %w", target.head, err)
 	}
-	if sha := branch.GetCommit().GetSHA(); sha != target.headSHA {
-		return target.pushError("is at " + shortCommit(sha) + " on GitHub")
+	remoteSHA := branch.GetCommit().GetSHA()
+	if remoteSHA == target.headSHA {
+		return nil
+	}
+	if !canFastForward(ctx, runtime, target.worktreePath, remoteSHA, target.headSHA) {
+		return fmt.Errorf("branch %q is at %s on GitHub and cannot be fast-forwarded to %s",
+			target.head, shortCommit(remoteSHA), shortCommit(target.headSHA))
+	}
+	return target.pushBranch(ctx, runtime)
+}
+
+// pushBranch pushes the worktree's head branch to target.remote with the git
+// CLI so SSH agent, SSH configuration, and credential helpers behave like a
+// manual push. It never forces and does not alter the branch's upstream.
+func (target pullRequestTarget) pushBranch(ctx context.Context, runtime Runtime) error {
+	ref := "refs/heads/" + target.head + ":refs/heads/" + target.head
+	if _, err := gitOutputContext(ctx, runtime, target.worktreePath, "push", target.remote, ref); err != nil {
+		return fmt.Errorf("push branch %q to %s: %w", target.head, target.remote, err)
 	}
 	return nil
+}
+
+// canFastForward reports whether baseSHA is an ancestor of headSHA in the local
+// repository, meaning headSHA can fast-forward baseSHA.
+func canFastForward(ctx context.Context, runtime Runtime, worktreePath, baseSHA, headSHA string) bool {
+	if baseSHA == "" || isEmpty(headSHA) {
+		return false
+	}
+	_, err := gitOutputContext(ctx, runtime, worktreePath, "merge-base", "--is-ancestor", baseSHA, headSHA)
+	return err == nil
 }
 
 // localHeadCommit reads the commit the worktree has checked out.
