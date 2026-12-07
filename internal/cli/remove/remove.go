@@ -12,7 +12,7 @@ import (
 
 // Dependencies connects the remove CLI to worktree removal and process state.
 type Dependencies struct {
-	Remove        func(io.Reader, string, bool) (name, shortHash, path string, removingCurrentDirectory bool, err error)
+	Remove        func(io.Reader, string, bool) (timber.RemoveResult, error)
 	Complete      func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective)
 	CompleteRepo  func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective)
 	RenderStatus  func(string) string
@@ -53,17 +53,21 @@ func run(deps Dependencies, force *bool, repos *[]string) func(*cobra.Command, [
 			}
 			return worktreeoutput.BatchOperation(output, name, targets, "removed", "already removed",
 				func(repo string) (string, bool, error) {
-					_, _, path, current, err := deps.Remove(command.InOrStdin(), name+"@"+repo, *force)
+					result, err := deps.Remove(command.InOrStdin(), name+"@"+repo, *force)
 					if timber.WorktreeAlreadyRemoved(err) {
 						return "", true, nil
 					}
-					if current {
-						path += "\n" + deps.RenderWarning("current directory was removed")
+					detail := result.Path
+					if summary := worktreeoutput.FormatObservedOn(result.ObservedOn); summary != "" {
+						detail += "\n" + summary
 					}
-					return path, false, err
+					if result.RemovingCurrentDirectory {
+						detail += "\n" + deps.RenderWarning("current directory was removed")
+					}
+					return detail, false, err
 				})
 		}
-		name, shortHash, path, removingCurrentDirectory, err := deps.Remove(command.InOrStdin(), raw, *force)
+		result, err := deps.Remove(command.InOrStdin(), raw, *force)
 		if timber.WorktreeAlreadyRemoved(err) {
 			_, err := fmt.Fprintln(output, deps.RenderWarning(fmt.Sprintf("warning: worktree %q already removed", raw)))
 			return err
@@ -71,6 +75,6 @@ func run(deps Dependencies, force *bool, repos *[]string) func(*cobra.Command, [
 		if err != nil {
 			return err
 		}
-		return worktreeoutput.ReportRemoval(output, deps.RenderStatus, deps.RenderWarning, name, shortHash, path, removingCurrentDirectory)
+		return worktreeoutput.ReportRemoval(output, deps.RenderStatus, deps.RenderWarning, result.Name, result.ShortHash, result.Path, result.RemovingCurrentDirectory, result.ObservedOn...)
 	}
 }

@@ -36,10 +36,12 @@ func TestForeachHerdrDesktopUsesCoreWorkers(t *testing.T) {
 	// Implement the Desktop layout API at the process boundary. Terminal
 	// creation and input go through the installed Core and real PTYs.
 	const layout = `
-import json, os, subprocess, sys
+import fcntl, json, os, subprocess, sys
 from pathlib import Path
 
 path = Path(os.environ["TIMBER_TEST_DESKTOP_LAYOUT"])
+lock = open(str(path) + ".lock", "w")
+fcntl.flock(lock, fcntl.LOCK_EX)
 spaces = json.loads(path.read_text()) if path.exists() else []
 match sys.argv[1:]:
     case ["status"]:

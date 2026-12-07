@@ -7,9 +7,29 @@ import (
 	"path/filepath"
 )
 
+// RemoveResult describes a removed managed worktree for CLI reporting.
+type RemoveResult struct {
+	Name                     string
+	ShortHash                string
+	Path                     string
+	RemovingCurrentDirectory bool
+	ObservedOn               []string
+}
+
 type worktreeRemovalResult struct {
 	worktree                 managedWorktree
 	removingCurrentDirectory bool
+	observedOn               []string
+}
+
+func (x worktreeRemovalResult) removeResult() RemoveResult {
+	return RemoveResult{
+		Name:                     x.worktree.Name,
+		ShortHash:                x.worktree.shortCommitHash(),
+		Path:                     x.worktree.Path,
+		RemovingCurrentDirectory: x.removingCurrentDirectory,
+		ObservedOn:               x.observedOn,
+	}
 }
 
 type missingWorktreeError struct {

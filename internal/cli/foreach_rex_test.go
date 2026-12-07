@@ -52,7 +52,10 @@ for destination in follow-up dashboard-prompt; do
         payload="$payload
 $line"
     done
+    printf '\033]7501;id=stub:state=working:app=codex:msg=\033\\'
     printf '%s' "${payload%"$end"}" > "$destination"
+    sleep 0.05
+    printf '\033]7501;id=stub:state=blocked:app=codex:msg=\033\\'
 done
 while :; do sleep 1; done
 `
@@ -142,7 +145,7 @@ while :; do sleep 1; done
 	const followUp = "Review the first result.\nThen explain 'the difference'."
 	followUpOutput, err := run("foreach", "wave", "--codex="+followUp).CombinedOutput()
 	require.NoError(t, err, string(followUpOutput))
-	assert.Regexp(t, `│ repo +│ sent +│ none +│`, ansi.Strip(string(followUpOutput)))
+	assert.Regexp(t, `│ repo +│ blocked +│ none +│`, ansi.Strip(string(followUpOutput)))
 	require.Eventually(t, func() bool { return filesExist(paths, "follow-up") }, 5*time.Second, 25*time.Millisecond)
 	for _, path := range paths {
 		got, err := os.ReadFile(filepath.Join(path, "follow-up"))
@@ -476,4 +479,144 @@ func isolatedRexServer(t *testing.T, rex string, environment []string) (func(con
 		return err == nil && json.Valid(result)
 	}, 5*time.Second, 50*time.Millisecond, "Rex test server did not start")
 	return call, environment
+}
+
+func TestForeachThrottlesParallelJobsInRex(t *testing.T) {
+	t.Parallel()
+	rex, err := exec.LookPath("rex")
+	if err != nil {
+		t.Skip("Rex CLI is unavailable")
+	}
+
+	repository := newTestRepository(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repository.home, ".zshrc"), nil, 0o600))
+	for _, name := range []string{"two", "three", "four"} {
+		registerAdditionalRepo(t, repository, name)
+	}
+	binDir := buildTestTimberBinary(t)
+	binary := filepath.Join(binDir, "timber")
+
+	const measureScript = `#!/bin/sh
+dir=$1
+done_file=$2
+slot="$dir/active.$$"
+: > "$slot"
+set -- "$dir"/active.*
+: > "$dir/peak.$#"
+i=0
+while [ "$i" -lt 100 ]; do
+    [ -f "$dir/peak.2" ] && break
+    set -- "$dir"/active.*
+    : > "$dir/peak.$#"
+    sleep 0.02
+    i=$((i + 1))
+done
+sleep 0.2
+set -- "$dir"/active.*
+: > "$dir/peak.$#"
+rm -f "$slot"
+: > "$done_file"
+`
+	measurePath := filepath.Join(binDir, "measure-slot")
+	require.NoError(t, os.WriteFile(measurePath, []byte(measureScript), 0o755))
+
+	const agentScript = `#!/bin/sh
+test "$#" -eq 2 && test "$1" = -- || exit 8
+state_dir=$(cat "$TIMBER_TEST_AGENT_STATE")
+printf '\033[?2004h'
+printf '\033]7501;id=stub:state=working:app=codex:msg=\033\\'
+measure-slot "$state_dir" agent-init
+if [ "${PWD##*/}" = repo ]; then
+    printf '\033]7501;id=stub:state=blocked:app=codex:msg=\033\\'
+else
+    printf '\033]7501;id=stub:state=idle:app=codex:msg=\033\\'
+fi
+start=$(printf '\033[200~')
+end=$(printf '\033[201~')
+IFS= read -r line
+payload=${line#"$start"}
+while [ "${payload%"$end"}" = "$payload" ]; do
+    IFS= read -r line
+    payload="$payload
+$line"
+done
+state_dir=$(cat "$TIMBER_TEST_AGENT_STATE")
+printf '\033]7501;id=stub:state=working:app=codex:msg=\033\\'
+measure-slot "$state_dir" agent-followup
+printf '\033]7501;id=stub:state=idle:app=codex:msg=\033\\'
+while :; do sleep 1; done
+`
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "codex"), []byte(agentScript), 0o755))
+
+	agentStatePointer := filepath.Join(t.TempDir(), "agent-state-dir")
+	environment := repository.runtime.Environment
+	for _, value := range environment {
+		if path, ok := strings.CutPrefix(value, "PATH="); ok {
+			environment = shellTestEnvironment(environment,
+				"PATH="+binDir+string(os.PathListSeparator)+path,
+				"TIMBER_TEST_AGENT_STATE="+agentStatePointer,
+			)
+			break
+		}
+	}
+	_, environment = isolatedRexServer(t, rex, environment)
+
+	newCommand := func(args ...string) *exec.Cmd {
+		command := exec.CommandContext(t.Context(), binary, args...)
+		command.Env = environment
+		command.Dir = repository.home
+		return command
+	}
+	paths := []string{
+		repository.worktreePath("throttled"),
+		filepath.Join(repository.worktreeRoot, "two", "throttled", "two"),
+		filepath.Join(repository.worktreeRoot, "three", "throttled", "three"),
+		filepath.Join(repository.worktreeRoot, "four", "throttled", "four"),
+	}
+
+	// 1. CLI commands run in parallel and respect --jobs 2.
+	cmdState := t.TempDir()
+	output, err := newCommand("foreach", "throttled@repo",
+		"--repo", "two", "--repo", "three", "--repo", "four",
+		"--orchestrator", "rex", "--jobs", "2",
+		"--", "measure-slot", cmdState, "cmd-done").CombinedOutput()
+	require.NoError(t, err, string(output))
+	require.True(t, filesExist(paths, "cmd-done"))
+	assertPeakTwo(t, cmdState)
+
+	// 2. Dashboard !commands run in parallel and respect --jobs 2.
+	shellState := t.TempDir()
+	dashboard := startForeachDashboard(t, newCommand("foreach", "throttled", "--orchestrator", "rex", "--jobs", "2"))
+	require.Eventually(t, func() bool {
+		return strings.Contains(dashboard.screen.String(), "Prompt or !command")
+	}, 10*time.Second, 25*time.Millisecond)
+	dashboard.send(t, "!measure-slot "+shellState+" shell-done\r")
+	require.Eventually(t, func() bool { return filesExist(paths, "shell-done") }, 15*time.Second, 25*time.Millisecond)
+	assertPeakTwo(t, shellState)
+	dashboard.send(t, "\tq")
+	require.NoError(t, dashboard.waitExit(t))
+
+	// 3. Initial agent prompts run in parallel and throttle via OSC 7501 (idle and blocked release slots).
+	agentInitState := t.TempDir()
+	require.NoError(t, os.WriteFile(agentStatePointer, []byte(agentInitState), 0o600))
+	agentOutput, err := newCommand("foreach", "throttled", "--orchestrator", "rex", "--jobs", "2", "--codex", "Initial task").CombinedOutput()
+	require.NoError(t, err, string(agentOutput))
+	require.True(t, filesExist(paths, "agent-init"))
+	assertPeakTwo(t, agentInitState)
+	assert.Regexp(t, `│ repo +│ blocked +│ none +│`, ansi.Strip(string(agentOutput)))
+
+	// 4. Follow-up prompts to live agents also run in parallel and throttle via OSC 7501.
+	agentFollowUpState := t.TempDir()
+	require.NoError(t, os.WriteFile(agentStatePointer, []byte(agentFollowUpState), 0o600))
+	followUpOutput, err := newCommand("foreach", "throttled", "--orchestrator", "rex", "--jobs", "2", "--codex", "Follow-up task").CombinedOutput()
+	require.NoError(t, err, string(followUpOutput))
+	require.True(t, filesExist(paths, "agent-followup"))
+	assertPeakTwo(t, agentFollowUpState)
+}
+
+func assertPeakTwo(t *testing.T, stateDir string) {
+	t.Helper()
+	assert.FileExists(t, filepath.Join(stateDir, "peak.2"))
+	assert.NoFileExists(t, filepath.Join(stateDir, "peak.3"))
+	assert.NoFileExists(t, filepath.Join(stateDir, "peak.4"))
 }

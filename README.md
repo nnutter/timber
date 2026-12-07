@@ -62,7 +62,7 @@ When invoked through the shell wrapper (`t repo import <path>`), the shell also 
 
 Use `timber repo init <name>` to create a local repository without a remote.
 It creates the bare repository with one empty commit on `main`, or on `-b`/`--initial-branch <branch>`, so worktrees can be created before the repository has any history.
-Because there is no `origin`, created worktree branches have no upstream: `timber remove` needs `--force` for them until you add a remote.
+Because there is no `origin`, created worktree branches have no upstream: `timber remove` allows removing a clean worktree whose head commit exists on another local branch, and requires `--force` otherwise.
 
 ## Demo
 
@@ -477,6 +477,8 @@ Use `--orchestrator rex` or `--orchestrator herdr` to select one explicitly.
 Use `timber foreach tool-updates --orchestrator herdr` from Herdr Desktop or a running Herdr TUI session.
 Desktop requires `herdr-app` and `herdr-core` (or `hc`) on `PATH`.
 The agent flags are `--antigravity`, `--claude`, `--codex`, `--grok`, `--muse`, and `--pi`.
+Commands and agent prompts run in parallel across worktrees, throttled to 4 active per lane by default (`--jobs` / `-j`; pass `0` for unlimited).
+Agent throttling tracks OSC 7501 program status (and Herdr agent status), releasing a slot when an agent becomes `idle`, `done`, `blocked`, `error`, or exits.
 Run `foreach <name>` in a terminal to open the dashboard before submitting any jobs.
 The dashboard sends plain input to the agents and submits input starting with `!` to the worktrees' interactive shells.
 Choose an agent on the first prompt if the batch has no active agent and no agent flag was passed.

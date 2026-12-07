@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -138,9 +139,13 @@ func TestRepoInitWorktreeLifecycleWithoutOrigin(t *testing.T) {
 	assert.Equal(t, "feature/local\n", runGitCommand(t, worktreePath, "branch", "--show-current"))
 	assert.Equal(t, initialCommit, strings.TrimSpace(runGitCommand(t, worktreePath, "rev-parse", "HEAD")))
 
+	require.NoError(t, os.WriteFile(filepath.Join(worktreePath, "local.txt"), []byte("local\n"), 0o600))
+	runGitCommand(t, worktreePath, "add", "local.txt")
+	runGitCommand(t, worktreePath, "commit", "-m", "local commit")
+
 	refused := runTimberCommandWithRuntime(t, runtime, "remove", at("demo", "feature/local"))
 	require.Error(t, refused.err)
-	assert.Contains(t, refused.err.Error(), "has no upstream branch")
+	assert.Contains(t, refused.err.Error(), "not on any other local or remote branch")
 
 	removed := runTimberCommandWithRuntime(t, runtime, "remove", at("demo", "feature/local"), "--force")
 	require.NoError(t, removed.err, removed.stderr)

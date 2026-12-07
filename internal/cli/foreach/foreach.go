@@ -31,6 +31,7 @@ type Dependencies struct {
 func New(deps Dependencies) *cobra.Command {
 	var orchestrator string
 	var repos []string
+	jobs := batch.DefaultConcurrency
 	command := new(cobra.Command{
 		Use:               "foreach <name> [-- <command> [args...]]",
 		Short:             "Open a batch dashboard or dispatch a command or agent prompt",
@@ -39,6 +40,7 @@ func New(deps Dependencies) *cobra.Command {
 	})
 	command.Flags().StringVar(&orchestrator, "orchestrator", "auto", "Orchestrator (auto, rex, or herdr). Auto prefers rex on PATH")
 	command.Flags().StringArrayVar(&repos, "repo", nil, "Create or reuse the named worktree in this repository (repeatable)")
+	command.Flags().IntVarP(&jobs, "jobs", "j", batch.DefaultConcurrency, "Maximum active commands or agents (0 for unlimited)")
 	if err := command.RegisterFlagCompletionFunc("repo", deps.CompleteRepo); err != nil {
 		panic(err)
 	}
@@ -47,6 +49,9 @@ func New(deps Dependencies) *cobra.Command {
 	}
 	command.MarkFlagsMutuallyExclusive(agents...)
 	command.RunE = func(command *cobra.Command, args []string) error {
+		if jobs < 0 {
+			return errors.New("--jobs must not be negative")
+		}
 		task, err := taskFromArgs(command, args)
 		if err != nil {
 			return err
@@ -55,7 +60,7 @@ func New(deps Dependencies) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return run(command, deps, args[0], selected, repos, task)
+		return run(command, deps, args[0], selected, repos, task, jobs)
 	}
 	return command
 }
@@ -79,9 +84,9 @@ func selectOrchestrator(requested string) (string, error) {
 	}
 }
 
-func run(command *cobra.Command, deps Dependencies, raw, orchestrator string, repos []string, task batch.Task) error {
+func run(command *cobra.Command, deps Dependencies, raw, orchestrator string, repos []string, task batch.Task, jobs int) error {
 	launch := func(name string, members []timber.WorktreeRef) error {
-		return batch.Run(command.Context(), deps.Runtime.NewCommand, deps.Runtime.WorktreeRoot, name, orchestrator, members, task, command.InOrStdin(), command.OutOrStdout())
+		return batch.Run(command.Context(), deps.Runtime.NewCommand, deps.Runtime.WorktreeRoot, name, orchestrator, members, task, jobs, command.InOrStdin(), command.OutOrStdout())
 	}
 	if len(repos) == 0 {
 		members, err := deps.Runtime.BatchWorktrees(raw)

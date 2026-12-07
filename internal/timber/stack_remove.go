@@ -30,6 +30,21 @@ func (plan stackRemovePlan) newParentForChild() (string, bool) {
 	return plan.branches[plan.targetIdx-1].Name, false
 }
 
+func (plan stackRemovePlan) rebasedUpperBranchRefs() []referenceName {
+	if !plan.shouldRebaseUpperLayers() {
+		return nil
+	}
+	var refs []referenceName
+	for i := plan.targetIdx + 1; i < len(plan.branches); i++ {
+		branch := plan.branches[i]
+		if branch.IsMerged {
+			continue
+		}
+		refs = append(refs, branchReference(branch.Name))
+	}
+	return refs
+}
+
 func (plan stackRemovePlan) shouldRebaseUpperLayers() bool {
 	if !plan.hasUpperLayer() {
 		return false
@@ -37,29 +52,29 @@ func (plan stackRemovePlan) shouldRebaseUpperLayers() bool {
 	return !plan.branches[plan.targetIdx].IsMerged
 }
 
-func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw string, force bool) (string, string, string, bool, error) {
+func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw string, force bool) (RemoveResult, error) {
 	plan, err := loadStackRemovePlan(ctx, runtime, input, raw)
 	if err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 	if err := preflightStackRemove(plan, force); err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 	if err := repairStackUpperLayers(plan); err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 	if _, err := runGhStack(ctx, runtime, plan.target.Path, "unstack", "--local"); err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 
 	result, err := runtime.removeResolvedWorktree(plan.repository, plan.target, force)
 	if err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 	if err := reregisterRemainingStack(ctx, plan); err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
-	return result.worktree.Name, result.worktree.shortCommitHash(), result.worktree.Path, result.removingCurrentDirectory, nil
+	return result.removeResult(), nil
 }
 
 func loadStackRemovePlan(ctx context.Context, runtime Runtime, input io.Reader, raw string) (stackRemovePlan, error) {
@@ -110,7 +125,7 @@ func preflightStackRemove(plan stackRemovePlan, force bool) error {
 		if err := plan.runtime.checkWorktreeTodoForRemoval(plan.target); err != nil {
 			return err
 		}
-		if _, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, force); err != nil {
+		if _, _, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, force, plan.rebasedUpperBranchRefs()...); err != nil {
 			return err
 		}
 	}

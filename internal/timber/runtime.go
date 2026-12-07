@@ -668,24 +668,23 @@ func (runtime Runtime) RemoveRepo(repoName string) error {
 	return nil
 }
 
-// RemoveWorktree resolves a worktree selector and removes it. It returns the
-// data the CLI reports and avoids Timber command types in its signature.
-func (runtime Runtime) RemoveWorktree(input io.Reader, raw string, force bool) (string, string, string, bool, error) {
+// RemoveWorktree resolves a worktree selector and removes it.
+func (runtime Runtime) RemoveWorktree(input io.Reader, raw string, force bool) (RemoveResult, error) {
 	selection := repoSelection{runtime: runtime}
 	_, repository, worktree, err := selection.resolveQualifiedWorktree(input, raw)
 	if err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
 	if !force {
 		if err := runtime.checkWorktreeTodoForRemoval(worktree); err != nil {
-			return "", "", "", false, err
+			return RemoveResult{}, err
 		}
 	}
 	result, err := runtime.removeResolvedWorktree(repository, worktree, force)
 	if err != nil {
-		return "", "", "", false, err
+		return RemoveResult{}, err
 	}
-	return result.worktree.Name, result.worktree.shortCommitHash(), result.worktree.Path, result.removingCurrentDirectory, nil
+	return result.removeResult(), nil
 }
 
 // RenameRepo renames a registered repository and its managed worktrees. It
@@ -884,7 +883,7 @@ func (runtime Runtime) StackRebase(ctx context.Context, stdin io.Reader, stdout,
 
 // StackRemove removes a managed worktree from the active stack, repairs
 // dependent worktrees' upstreams and history, and updates gh stack metadata.
-func (runtime Runtime) StackRemove(ctx context.Context, input io.Reader, raw string, force bool) (string, string, string, bool, error) {
+func (runtime Runtime) StackRemove(ctx context.Context, input io.Reader, raw string, force bool) (RemoveResult, error) {
 	return stackRemove(ctx, runtime, input, raw, force)
 }
 
@@ -1953,7 +1952,8 @@ func (runtime Runtime) removeResolvedWorktree(repository *Repository, worktree m
 		return worktreeRemovalResult{}, err
 	}
 
-	worktree, err = refuseUnsafeRemoval(runtime, repository, worktree, name, force)
+	var observedOn []string
+	worktree, observedOn, err = refuseUnsafeRemoval(runtime, repository, worktree, name, force)
 	if err != nil {
 		return worktreeRemovalResult{}, err
 	}
@@ -1975,11 +1975,15 @@ func (runtime Runtime) removeResolvedWorktree(repository *Repository, worktree m
 		}
 	}
 
-	if err := deleteRemovedBranch(repository, worktree, force); err != nil {
+	if err := deleteRemovedBranch(repository, worktree); err != nil {
 		return worktreeRemovalResult{}, err
 	}
 
-	return worktreeRemovalResult{worktree: worktree, removingCurrentDirectory: removingCurrentDirectory}, nil
+	return worktreeRemovalResult{
+		worktree:                 worktree,
+		removingCurrentDirectory: removingCurrentDirectory,
+		observedOn:               observedOn,
+	}, nil
 }
 
 func (x Runtime) repairStaleWorktrees(repo registeredRepo) (bool, error) {
