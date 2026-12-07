@@ -113,13 +113,32 @@ func (r batchRun) call(ctx context.Context, result any, operation string, args .
 
 func (r *batchRun) dispatchWave(ctx context.Context, label, executable string, members []timber.WorktreeRef, task Task, active map[string]string) []job {
 	jobs := make([]job, 0, len(members))
-	for _, member := range members {
-		if ctx.Err() != nil {
+	// Establish the shared session before launching the rest of the wave in parallel.
+	for len(members) > 0 {
+		if r.session != "" {
 			break
 		}
-		jobs = append(jobs, r.submitMember(ctx, label, executable, member, task, active))
+		if ctx.Err() != nil {
+			return jobs
+		}
+		jobs = append(jobs, r.submitMember(ctx, label, executable, members[0], task, active))
+		members = members[1:]
 	}
-	return jobs
+	if len(members) == 0 {
+		return jobs
+	}
+	if ctx.Err() != nil {
+		return jobs
+	}
+	parallel := make([]job, len(members))
+	var workers sync.WaitGroup
+	for i, member := range members {
+		workers.Go(func() {
+			parallel[i] = r.submitMember(ctx, label, executable, member, task, active)
+		})
+	}
+	workers.Wait()
+	return append(jobs, parallel...)
 }
 
 func (r batchRun) forwardInterrupt(ctx context.Context, jobs []job, sig syscall.Signal) error {
