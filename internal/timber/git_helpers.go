@@ -18,7 +18,11 @@ type gitCommandResult struct {
 }
 
 func gitOutput(runtime Runtime, directory string, args ...string) (gitCommandResult, error) {
-	command := runtime.command(cmp.Or(runtime.processContext, context.Background()), "git", args...)
+	return gitOutputContext(cmp.Or(runtime.processContext, context.Background()), runtime, directory, args...)
+}
+
+func gitOutputContext(ctx context.Context, runtime Runtime, directory string, args ...string) (gitCommandResult, error) {
+	command := runtime.command(ctx, "git", args...)
 	command.Dir = directory
 
 	var stdout bytes.Buffer
