@@ -90,86 +90,6 @@ type batchRun struct {
 	panes   map[string]worktreePanes
 }
 
-type rexWindow struct {
-	Blocks []string `json:"block_ids"`
-}
-
-type rexSession struct {
-	ID      string      `json:"session_id"`
-	Windows []rexWindow `json:"initial_windows"`
-}
-
-func startBatch(ctx context.Context, run batchRun, root, name string, members []timber.WorktreeRef, task Task) (batchRun, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return batchRun{}, fmt.Errorf("find Timber executable: %w", err)
-	}
-	label := batchLabel(name)
-	lock, err := lockBatchSession(ctx, root, label)
-	if err != nil {
-		return run, err
-	}
-	defer func() { _ = lock.Close() }()
-	active, err := run.prepare(ctx, label, task.Agent)
-	if err != nil {
-		return run, err
-	}
-	for _, member := range members {
-		if ctx.Err() != nil {
-			break
-		}
-		token := rand.Text()
-		item := job{
-			repo:     member.Repo,
-			agent:    task.Agent != "",
-			socket:   filepath.Join(os.TempDir(), "timber-"+token, "s"),
-			statusID: "timber",
-		}
-		// Let an in-flight launch return its terminal ID so an OS signal
-		// can reach a worker started just before the interruption.
-		launchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		item.result = filepath.Join(run.results, token)
-		if task.Agent != "" {
-			item.statusID = agentStatusID(task.Agent, member.Path)
-		}
-		run.submit(launchCtx, label, member, executable, &item, task, active[item.statusID])
-		cancel()
-		run.jobs = append(run.jobs, item)
-	}
-	return run, nil
-}
-
-type programStatus struct {
-	ID      string    `json:"id"`
-	State   string    `json:"state"`
-	Message string    `json:"msg"`
-	App     string    `json:"app"`
-	Updated time.Time `json:"updated_at"`
-}
-
-type terminalProcess struct {
-	LastExit   *terminalExit        `json:"last_exit"`
-	Child      *terminalProcessInfo `json:"child"`
-	Foreground *terminalProcessInfo `json:"foreground"`
-}
-
-type terminalProcessInfo struct {
-	PID  int    `json:"pid"`
-	Name string `json:"name"`
-}
-
-func (p terminalProcess) running() bool {
-	if p.LastExit != nil {
-		return false
-	}
-	return p.Child != nil
-}
-
-type terminalExit struct {
-	Code  int    `json:"exit_code"`
-	Error string `json:"error"`
-}
-
 func (r batchRun) blockCall(ctx context.Context, block string, result any, method string, args ...string) error {
 	options := []string{"call", "-s", r.session, "-b", block, "--autostart=false", method}
 	return r.call(ctx, result, "block", append(options, args...)...)
@@ -189,6 +109,17 @@ func (r batchRun) call(ctx context.Context, result any, operation string, args .
 		}
 	}
 	return nil
+}
+
+func (r *batchRun) dispatchWave(ctx context.Context, label, executable string, members []timber.WorktreeRef, task Task, active map[string]string) []job {
+	jobs := make([]job, 0, len(members))
+	for _, member := range members {
+		if ctx.Err() != nil {
+			break
+		}
+		jobs = append(jobs, r.submitMember(ctx, label, executable, member, task, active))
+	}
+	return jobs
 }
 
 func (r batchRun) forwardInterrupt(ctx context.Context, jobs []job, sig syscall.Signal) error {
@@ -424,6 +355,26 @@ func (r *batchRun) submit(ctx context.Context, label string, member timber.Workt
 	}
 }
 
+func (r *batchRun) submitMember(ctx context.Context, label, executable string, member timber.WorktreeRef, task Task, active map[string]string) job {
+	token := rand.Text()
+	item := job{
+		repo:     member.Repo,
+		agent:    task.Agent != "",
+		socket:   filepath.Join(os.TempDir(), "timber-"+token, "s"),
+		statusID: "timber",
+		result:   filepath.Join(r.results, token),
+	}
+	if task.Agent != "" {
+		item.statusID = agentStatusID(task.Agent, member.Path)
+	}
+	// Let an in-flight launch return its terminal ID so an OS signal
+	// can reach a worker started just before the interruption.
+	launchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	r.submit(launchCtx, label, member, executable, &item, task, active[item.statusID])
+	return item
+}
+
 func (r *batchRun) submitShell(ctx context.Context, label string, member timber.WorktreeRef, executable string, item *job, command string) {
 	item.block = r.panes[member.Repo].command
 	item.socket, item.result, item.done = "", "", true
@@ -481,6 +432,65 @@ func (r batchRun) windowOptions(sessionLabel string, member timber.WorktreeRef, 
 		label = "@" + label
 	}
 	return append(opts, label)
+}
+
+type rexWindow struct {
+	Blocks []string `json:"block_ids"`
+}
+
+type rexSession struct {
+	ID      string      `json:"session_id"`
+	Windows []rexWindow `json:"initial_windows"`
+}
+
+func startBatch(ctx context.Context, run batchRun, root, name string, members []timber.WorktreeRef, task Task) (batchRun, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return batchRun{}, fmt.Errorf("find Timber executable: %w", err)
+	}
+	label := batchLabel(name)
+	lock, err := lockBatchSession(ctx, root, label)
+	if err != nil {
+		return run, err
+	}
+	defer func() { _ = lock.Close() }()
+	active, err := run.prepare(ctx, label, task.Agent)
+	if err != nil {
+		return run, err
+	}
+	run.jobs = append(run.jobs, run.dispatchWave(ctx, label, executable, members, task, active)...)
+	return run, nil
+}
+
+type programStatus struct {
+	ID      string    `json:"id"`
+	State   string    `json:"state"`
+	Message string    `json:"msg"`
+	App     string    `json:"app"`
+	Updated time.Time `json:"updated_at"`
+}
+
+type terminalProcess struct {
+	LastExit   *terminalExit        `json:"last_exit"`
+	Child      *terminalProcessInfo `json:"child"`
+	Foreground *terminalProcessInfo `json:"foreground"`
+}
+
+type terminalProcessInfo struct {
+	PID  int    `json:"pid"`
+	Name string `json:"name"`
+}
+
+func (p terminalProcess) running() bool {
+	if p.LastExit != nil {
+		return false
+	}
+	return p.Child != nil
+}
+
+type terminalExit struct {
+	Code  int    `json:"exit_code"`
+	Error string `json:"error"`
 }
 
 func isInterrupt(sig syscall.Signal) bool { return sig == syscall.SIGINT }
