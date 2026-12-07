@@ -58,16 +58,35 @@ func (t Task) empty() bool {
 }
 
 type job struct {
-	repo     string
-	agent    bool
-	block    string
-	socket   string
-	statusID string
-	result   string
-	err      error
-	done     bool
-	sent     bool
-	shellAt  time.Time
+	repo      string
+	agent     bool
+	block     string
+	socket    string
+	statusID  string
+	result    string
+	state     string
+	err       error
+	done      bool
+	exited    bool
+	sent      bool
+	followUp  bool
+	sawActive bool
+	shellAt   time.Time
+	agentAt   time.Time
+}
+
+func (j job) interruptibleShell(sig syscall.Signal) bool {
+	if j.done {
+		return false
+	}
+	return j.tracksShell() && isInterrupt(sig)
+}
+
+func (j job) liveWorker() bool {
+	if !j.ownsWorker() {
+		return false
+	}
+	return !j.exited
 }
 
 func (j job) ownsWorker() bool { return j.socket != "" }
@@ -268,6 +287,19 @@ func (r batchRun) process(ctx context.Context, block string, process *terminalPr
 	return r.blockCall(ctx, block, process, "process")
 }
 
+func (r batchRun) recordAgentBaseline(ctx context.Context, block string, item *job) {
+	if r.herdr.active() {
+		item.sawActive = r.herdr.observeAgent(ctx, block, "").state == "working"
+		return
+	}
+	records, err := r.statuses(ctx, block)
+	if err != nil {
+		return
+	}
+	_, reported := agentRecords(records)
+	item.agentAt = reported.Updated
+}
+
 func (r batchRun) refresh(ctx context.Context, jobs []job) []job {
 	return updateJobs(jobs, func(item *job) {
 		if item.tracksShell() && refreshShellJob(ctx, r, item) {
@@ -282,16 +314,18 @@ func (r batchRun) refresh(ctx context.Context, jobs []job) []job {
 			return
 		}
 		if err != nil {
-			item.done, item.err = true, err
+			item.done, item.exited, item.err = true, true, err
 			return
 		}
-		if process.LastExit == nil {
+		if process.LastExit != nil {
+			item.done, item.exited, item.sent = true, true, false
+			if process.LastExit.Code != 0 {
+				item.err = r.jobError(ctx, item, *process.LastExit)
+			}
 			return
 		}
-		item.done = true
-		item.sent = false
-		if process.LastExit.Code != 0 {
-			item.err = r.jobError(ctx, item, *process.LastExit)
+		if item.agent {
+			refreshAgentJob(ctx, r, item, process)
 		}
 	})
 }
@@ -307,26 +341,20 @@ func (r batchRun) sendKey(ctx context.Context, block, key string) error {
 }
 
 func (r batchRun) signal(ctx context.Context, jobs []job, sig syscall.Signal) error {
-	results := updateJobs(jobs, func(item *job) {
-		if item.ownsWorker() {
-			item.err = signalWorker(ctx, item.socket, sig)
-		} else if item.tracksShell() && isInterrupt(sig) {
-			item.err = r.sendKey(ctx, item.block, "ctrl+c")
-		}
-	})
-	var failures []error
-	for _, item := range results {
-		if item.done {
+	results := slices.Clone(jobs)
+	var workers sync.WaitGroup
+	for i := range results {
+		item := &results[i]
+		if item.liveWorker() {
+			workers.Go(func() { item.err = signalWorker(ctx, item.socket, sig) })
 			continue
 		}
-		if !item.ownsWorker() && !item.tracksShell() {
-			continue
-		}
-		if item.err != nil {
-			failures = append(failures, fmt.Errorf("signal %s: %w", item.repo, item.err))
+		if item.interruptibleShell(sig) {
+			workers.Go(func() { item.err = r.sendKey(ctx, item.block, "ctrl+c") })
 		}
 	}
-	return errors.Join(failures...)
+	workers.Wait()
+	return signalFailures(results)
 }
 
 func (r batchRun) statuses(ctx context.Context, block string) ([]programStatus, error) {
@@ -346,9 +374,13 @@ func (r *batchRun) submit(ctx context.Context, label string, member timber.Workt
 		return
 	}
 	if active != "" {
-		item.block, item.socket, item.result, item.done = active, "", "", true
+		item.block, item.socket, item.result = active, "", ""
+		item.followUp = true
+		r.recordAgentBaseline(ctx, active, item)
 		item.err = sendPrompt(ctx, *r, active, task.Prompt)
-		item.sent = item.err == nil
+		if item.err != nil {
+			item.done = true
+		}
 		return
 	}
 	panes := r.panes[member.Repo]
@@ -453,6 +485,23 @@ func (r batchRun) windowOptions(sessionLabel string, member timber.WorktreeRef, 
 	return append(opts, label)
 }
 
+func signalFailures(results []job) error {
+	var failures []error
+	for _, item := range results {
+		if item.err == nil {
+			continue
+		}
+		if !item.liveWorker() && !item.tracksShell() {
+			continue
+		}
+		if item.done && workerExitedError(item.err) {
+			continue
+		}
+		failures = append(failures, fmt.Errorf("signal %s: %w", item.repo, item.err))
+	}
+	return errors.Join(failures...)
+}
+
 type rexWindow struct {
 	Blocks []string `json:"block_ids"`
 }
@@ -512,6 +561,13 @@ type terminalExit struct {
 	Error string `json:"error"`
 }
 
+func workerExitedError(err error) bool {
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
+}
+
 func isInterrupt(sig syscall.Signal) bool { return sig == syscall.SIGINT }
 
 func cleanResults(path string) {
@@ -531,7 +587,7 @@ func readJobResult(item *job) bool {
 	if len(message) != 0 {
 		err = errors.Join(err, errors.New(string(message)))
 	}
-	item.done, item.err = true, err
+	item.done, item.exited, item.err = true, true, err
 	return true
 }
 

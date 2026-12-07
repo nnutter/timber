@@ -1,6 +1,7 @@
 package foreach
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
@@ -233,4 +234,93 @@ func writeTerminalInput(ctx context.Context, r batchRun, block, input string) er
 		return fmt.Errorf("queued %d of %d input bytes in Rex", result.Written, len(input))
 	}
 	return r.sendKey(ctx, block, "enter")
+}
+
+type agentTurnState struct {
+	lifecycle programStatus
+	reported  programStatus
+	herdr     string
+}
+
+func refreshAgentJob(ctx context.Context, r batchRun, item *job, process terminalProcess) {
+	if !process.running() {
+		item.done, item.exited, item.sent = true, true, false
+		return
+	}
+	records, err := r.statuses(ctx, item.block)
+	if err != nil {
+		return
+	}
+	lifecycle, reported := agentRecords(records)
+	state := agentTurnState{lifecycle: lifecycle, reported: reported}
+	if r.herdr.active() {
+		state.herdr = r.herdr.observeAgent(ctx, item.block, "").state
+	}
+	applyAgentTurn(item, state)
+}
+
+func applyAgentTurn(item *job, state agentTurnState) bool {
+	switch state.lifecycle.State {
+	case "done":
+		item.done, item.exited, item.sent = true, true, false
+		return true
+	case "error":
+		item.done, item.exited, item.sent = true, true, false
+		item.err = errors.New(cmp.Or(state.lifecycle.Message, "agent exited with error"))
+		return true
+	}
+	if state.herdr != "" {
+		return applyHerdrAgentTurn(item, state.herdr)
+	}
+	return applyReportedAgentTurn(item, state.reported)
+}
+
+func applyReportedAgentTurn(item *job, reported programStatus) bool {
+	if reported.State == "" {
+		return false
+	}
+	if !item.agentAt.IsZero() && !reported.Updated.After(item.agentAt) {
+		return false
+	}
+	switch reported.State {
+	case "idle", "done":
+		item.done, item.sent = true, false
+		return true
+	case "blocked":
+		item.done, item.sent, item.state = true, false, "blocked"
+		return true
+	case "error":
+		item.done, item.sent = true, false
+		item.err = errors.New(cmp.Or(reported.Message, "agent reported error"))
+		return true
+	default:
+		return false
+	}
+}
+
+func applyHerdrAgentTurn(item *job, state string) bool {
+	if item.followUp {
+		if !item.sawActive {
+			if state == "working" {
+				item.sawActive = true
+			}
+			return false
+		}
+	}
+	switch state {
+	case "idle", "done":
+		item.done, item.sent = true, false
+		return true
+	case "blocked":
+		item.done, item.sent, item.state = true, false, "blocked"
+		return true
+	case "error":
+		item.done, item.sent, item.err = true, false, errors.New("agent reported error")
+		return true
+	case "exited":
+		item.done, item.exited, item.sent = true, true, false
+		return true
+	default:
+		return false
+	}
 }

@@ -52,7 +52,10 @@ for destination in follow-up dashboard-prompt; do
         payload="$payload
 $line"
     done
+    printf '\033]7501;id=stub:state=working:app=codex:msg=\033\\'
     printf '%s' "${payload%"$end"}" > "$destination"
+    sleep 0.05
+    printf '\033]7501;id=stub:state=blocked:app=codex:msg=\033\\'
 done
 while :; do sleep 1; done
 `
@@ -142,7 +145,7 @@ while :; do sleep 1; done
 	const followUp = "Review the first result.\nThen explain 'the difference'."
 	followUpOutput, err := run("foreach", "wave", "--codex="+followUp).CombinedOutput()
 	require.NoError(t, err, string(followUpOutput))
-	assert.Regexp(t, `│ repo +│ sent +│ none +│`, ansi.Strip(string(followUpOutput)))
+	assert.Regexp(t, `│ repo +│ blocked +│ none +│`, ansi.Strip(string(followUpOutput)))
 	require.Eventually(t, func() bool { return filesExist(paths, "follow-up") }, 5*time.Second, 25*time.Millisecond)
 	for _, path := range paths {
 		got, err := os.ReadFile(filepath.Join(path, "follow-up"))

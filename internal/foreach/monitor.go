@@ -250,7 +250,7 @@ func (m *monitor) accept(message dispatchMessage) {
 func (m *monitor) cleanFinishedResults() {
 	active := make(map[string]bool)
 	for _, item := range m.run.jobs {
-		if !item.done {
+		if !item.done || item.liveWorker() {
 			active[filepath.Dir(item.result)] = true
 		}
 	}
@@ -566,7 +566,7 @@ func dashboardJobs(jobs, previous []job) []job {
 		}
 		if item.block != "" && !item.ownsWorker() {
 			if old, ok := previousJobs[item.block]; ok {
-				item.socket, item.result, item.done = old.socket, old.result, old.done
+				item.socket, item.result, item.exited = old.socket, old.result, old.exited
 			}
 		}
 	}
@@ -589,6 +589,8 @@ func renderJobs(jobs []job) string {
 		status, detail := "working", "none"
 		if item.err != nil {
 			status, detail = display.WarningStyle.Render("error"), ansi.Strip(item.err.Error())
+		} else if item.state == "blocked" {
+			status = display.WarningStyle.Render("blocked")
 		} else if item.sent {
 			status = display.StatusStyle.Render("sent")
 		} else if item.done {
