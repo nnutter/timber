@@ -160,8 +160,7 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 						Draft: draft.Draft,
 					})
 				},
-				Complete:     cliComplete.QualifiedWorktreeNames(runtime),
-				RenderStatus: renderStatus,
+				Complete: cliComplete.QualifiedWorktreeNames(runtime),
 			}),
 		),
 		clirepo.New(
