@@ -180,6 +180,48 @@ url = "https://github.com/nnutter/mdlint/releases/download/v0.4.5/mdlint-windows
 url_api = "https://api.github.com/repos/nnutter/mdlint/releases/assets/780337303"
 provenance = "github-attestations"
 
+[[tools."github:nnutter/timber"]]
+version = "0.34.0"
+backend = "github:nnutter/timber"
+specifiers = ["latest"]
+unsupported_platforms = ["windows-x64"]
+
+[tools."github:nnutter/timber"."platforms.linux-arm64"]
+checksum = "sha256:6936258aa7fd5b0e39b09f3bdad58257f292c3eec118e016c3f1930ae2570269"
+url = "https://github.com/nnutter/timber/releases/download/v0.34.0/timber_v0.34.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/nnutter/timber/releases/assets/848071139"
+provenance = "github-attestations"
+
+[tools."github:nnutter/timber"."platforms.linux-arm64-musl"]
+checksum = "sha256:6936258aa7fd5b0e39b09f3bdad58257f292c3eec118e016c3f1930ae2570269"
+url = "https://github.com/nnutter/timber/releases/download/v0.34.0/timber_v0.34.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/nnutter/timber/releases/assets/848071139"
+provenance = "github-attestations"
+
+[tools."github:nnutter/timber"."platforms.linux-x64"]
+checksum = "sha256:83774e7aa0012de4ab851a14816f419b99df00f322f6d1bb8bf9d83f6a4c70b1"
+url = "https://github.com/nnutter/timber/releases/download/v0.34.0/timber_v0.34.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/nnutter/timber/releases/assets/848071128"
+provenance = "github-attestations"
+
+[tools."github:nnutter/timber"."platforms.linux-x64-musl"]
+checksum = "sha256:83774e7aa0012de4ab851a14816f419b99df00f322f6d1bb8bf9d83f6a4c70b1"
+url = "https://github.com/nnutter/timber/releases/download/v0.34.0/timber_v0.34.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/nnutter/timber/releases/assets/848071128"
+provenance = "github-attestations"
+
+[tools."github:nnutter/timber"."platforms.macos-arm64"]
+checksum = "sha256:c9b8fc8f76176005fdb39e30d789afe33069542e55bd3798bbc5756e588c9fca"
+url = "https://github.com/nnutter/timber/releases/download/v0.34.0/timber_v0.34.0_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/nnutter/timber/releases/assets/848071133"
+provenance = "github-attestations"
+
+[tools."github:nnutter/timber"."platforms.macos-x64"]
+checksum = "sha256:2282cbcd8d576c4ffc262101e35e8ad33e6f5521465d022e5bcfb0e766d1fea7"
+url = "https://github.com/nnutter/timber/releases/download/v0.34.0/timber_v0.34.0_darwin_amd64.tar.gz"
+url_api = "https://api.github.com/repos/nnutter/timber/releases/assets/848071134"
+provenance = "github-attestations"
+
 [[tools."github:securego/gosec"]]
 version = "2.30.0"
 backend = "github:securego/gosec"
