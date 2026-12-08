@@ -105,7 +105,7 @@ run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 npm ci --ignore-scripts
-mise install
+mise install --locked
 mise run check
 mise run test
 '''
