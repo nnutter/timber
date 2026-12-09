@@ -100,6 +100,13 @@ func (j job) sameLane(other job) bool {
 
 func (j job) tracksShell() bool { return !j.shellAt.IsZero() }
 
+type paneObserver interface {
+	agentState(ctx context.Context, block string) (string, bool)
+	process(ctx context.Context, block string, process *terminalProcess) error
+	statuses(ctx context.Context, block string) ([]programStatus, error)
+	worktreePanes(ctx context.Context) (map[string]worktreePanes, error)
+}
+
 type batchRun struct {
 	command Command
 	herdr   herdrClient
@@ -108,6 +115,13 @@ type batchRun struct {
 	queue   []queuedItem
 	results string
 	panes   map[string]worktreePanes
+}
+
+func (r batchRun) agentState(ctx context.Context, block string) (string, bool) {
+	if !r.herdr.active() {
+		return "", false
+	}
+	return r.herdr.observeAgent(ctx, block, "").state, true
 }
 
 func (r batchRun) blockCall(ctx context.Context, block string, result any, method string, args ...string) error {
@@ -177,19 +191,6 @@ func (r batchRun) herdrStatuses(block string) ([]programStatus, error) {
 		return nil, nil
 	}
 	return records, err
-}
-
-func (r batchRun) jobError(ctx context.Context, item *job, exit terminalExit) error {
-	fallback := cmp.Or(exit.Error, fmt.Sprintf("exit status %d", exit.Code))
-	statuses, err := r.statuses(ctx, item.block)
-	if err == nil {
-		for _, status := range statuses {
-			if status.ID == item.statusID {
-				return errors.New(cmp.Or(status.Message, fallback))
-			}
-		}
-	}
-	return errors.New(fallback)
 }
 
 func (r *batchRun) launch(ctx context.Context, sessionLabel string, member timber.WorktreeRef, executable string, item job, task Task) (string, error) {
@@ -304,33 +305,7 @@ func (r batchRun) recordAgentBaseline(ctx context.Context, block string, item *j
 }
 
 func (r batchRun) refresh(ctx context.Context, jobs []job) []job {
-	return updateJobs(jobs, func(item *job) {
-		if item.tracksShell() && refreshShellJob(ctx, r, item) {
-			return
-		}
-		var process terminalProcess
-		err := r.process(ctx, item.block, &process)
-		if ctx.Err() != nil {
-			return
-		}
-		if readJobResult(item) {
-			return
-		}
-		if err != nil {
-			item.done, item.exited, item.err = true, true, err
-			return
-		}
-		if process.LastExit != nil {
-			item.done, item.exited, item.sent = true, true, false
-			if process.LastExit.Code != 0 {
-				item.err = r.jobError(ctx, item, *process.LastExit)
-			}
-			return
-		}
-		if item.agent {
-			refreshAgentJob(ctx, r, item, process)
-		}
-	})
+	return refreshJobs(ctx, r, jobs)
 }
 
 func (r batchRun) sendKey(ctx context.Context, block, key string) error {
@@ -486,6 +461,53 @@ func (r batchRun) windowOptions(sessionLabel string, member timber.WorktreeRef, 
 		label = "@" + label
 	}
 	return append(opts, label)
+}
+
+func (r batchRun) worktreePanes(ctx context.Context) (map[string]worktreePanes, error) {
+	return findWorktreePanes(ctx, r)
+}
+
+func jobError(ctx context.Context, observer paneObserver, item *job, exit terminalExit) error {
+	fallback := cmp.Or(exit.Error, fmt.Sprintf("exit status %d", exit.Code))
+	statuses, err := observer.statuses(ctx, item.block)
+	if err == nil {
+		for _, status := range statuses {
+			if status.ID == item.statusID {
+				return errors.New(cmp.Or(status.Message, fallback))
+			}
+		}
+	}
+	return errors.New(fallback)
+}
+
+func refreshJobs(ctx context.Context, observer paneObserver, jobs []job) []job {
+	return updateJobs(jobs, func(item *job) {
+		if item.tracksShell() && refreshShellJob(ctx, observer, item) {
+			return
+		}
+		var process terminalProcess
+		err := observer.process(ctx, item.block, &process)
+		if ctx.Err() != nil {
+			return
+		}
+		if readJobResult(item) {
+			return
+		}
+		if err != nil {
+			item.done, item.exited, item.err = true, true, err
+			return
+		}
+		if process.LastExit != nil {
+			item.done, item.exited, item.sent = true, true, false
+			if process.LastExit.Code != 0 {
+				item.err = jobError(ctx, observer, item, *process.LastExit)
+			}
+			return
+		}
+		if item.agent {
+			refreshAgentJob(ctx, observer, item, process)
+		}
+	})
 }
 
 func signalFailures(results []job) error {

@@ -127,8 +127,8 @@ func hasShellPromptSuffix(text string) bool {
 	return strings.HasSuffix(text, "$") || strings.HasSuffix(text, "%") || strings.HasSuffix(text, "#") || strings.HasSuffix(text, ">") || strings.HasSuffix(text, "❯")
 }
 
-func refreshShellJob(ctx context.Context, run batchRun, item *job) bool {
-	records, err := run.statuses(ctx, item.block)
+func refreshShellJob(ctx context.Context, observer paneObserver, item *job) bool {
+	records, err := observer.statuses(ctx, item.block)
 	if err != nil {
 		return false
 	}

@@ -242,19 +242,19 @@ type agentTurnState struct {
 	herdr     string
 }
 
-func refreshAgentJob(ctx context.Context, r batchRun, item *job, process terminalProcess) {
+func refreshAgentJob(ctx context.Context, observer paneObserver, item *job, process terminalProcess) {
 	if !process.running() {
 		item.done, item.exited, item.sent = true, true, false
 		return
 	}
-	records, err := r.statuses(ctx, item.block)
+	records, err := observer.statuses(ctx, item.block)
 	if err != nil {
 		return
 	}
 	lifecycle, reported := agentRecords(records)
 	state := agentTurnState{lifecycle: lifecycle, reported: reported}
-	if r.herdr.active() {
-		state.herdr = r.herdr.observeAgent(ctx, item.block, "").state
+	if observed, ok := observer.agentState(ctx, item.block); ok {
+		state.herdr = observed
 	}
 	applyAgentTurn(item, state)
 }

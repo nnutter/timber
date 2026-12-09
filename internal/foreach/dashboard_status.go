@@ -23,8 +23,8 @@ type worktreeStatus struct {
 	command paneStatus
 }
 
-func observeWorktrees(ctx context.Context, run batchRun, members []timber.WorktreeRef, legacyAgents map[string]string) ([]worktreeStatus, error) {
-	panes, err := findWorktreePanes(ctx, run)
+func observeWorktrees(ctx context.Context, observer paneObserver, members []timber.WorktreeRef, legacyAgents map[string]string) ([]worktreeStatus, error) {
+	panes, err := observer.worktreePanes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -38,8 +38,8 @@ func observeWorktrees(ctx context.Context, run batchRun, members []timber.Worktr
 			}
 			rows[i] = worktreeStatus{
 				repo:    member.Repo,
-				agent:   observeAgent(ctx, run, target.agent, member.Path),
-				command: observeCommand(ctx, run, target.command),
+				agent:   observeAgent(ctx, observer, target.agent, member.Path),
+				command: observeCommand(ctx, observer, target.command),
 			}
 		})
 	}
@@ -59,18 +59,18 @@ func legacyAgentBlock(agents map[string]string, directory string) string {
 	return ""
 }
 
-func observeAgent(ctx context.Context, run batchRun, block, directory string) paneStatus {
+func observeAgent(ctx context.Context, observer paneObserver, block, directory string) paneStatus {
 	if block == "" {
 		return paneStatus{state: "idle"}
 	}
 	var process terminalProcess
-	if err := run.process(ctx, block, &process); err != nil {
+	if err := observer.process(ctx, block, &process); err != nil {
 		return paneStatus{state: "unknown"}
 	}
 	if !process.running() {
 		return paneStatus{state: "exited"}
 	}
-	records, err := run.statuses(ctx, block)
+	records, err := observer.statuses(ctx, block)
 	if err != nil {
 		return paneStatus{state: "unknown"}
 	}
@@ -82,8 +82,8 @@ func observeAgent(ctx context.Context, run batchRun, block, directory string) pa
 		return paneStatus{state: "error"}
 	}
 	name := agentName(lifecycle.ID, directory)
-	if run.herdr.active() {
-		return run.herdr.observeAgent(ctx, block, name)
+	if state, ok := observer.agentState(ctx, block); ok {
+		return paneStatus{state: state, agent: name}
 	}
 	if reported.State != "" {
 		return paneStatus{state: reported.State, agent: name}
@@ -123,11 +123,11 @@ func agentRecords(records []programStatus) (programStatus, programStatus) {
 	return lifecycle, reported
 }
 
-func observeCommand(ctx context.Context, run batchRun, block string) paneStatus {
+func observeCommand(ctx context.Context, observer paneObserver, block string) paneStatus {
 	if block == "" {
 		return paneStatus{state: "idle"}
 	}
-	records, err := run.statuses(ctx, block)
+	records, err := observer.statuses(ctx, block)
 	if err != nil {
 		return paneStatus{state: "unknown", detail: err.Error()}
 	}
