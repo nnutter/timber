@@ -31,20 +31,18 @@ func RunWorker(directory, socket, statusID, resultPath string, arguments []strin
 		defer signal.Stop(signals)
 	}
 	err := runJob(directory, socket, statusID, arguments, input, output, diagnostic)
-	if err != nil {
-		reportStatus(output, statusID, "error", err.Error())
-	} else {
-		reportStatus(output, statusID, "done", "")
-	}
 	if resultPath == "" {
+		reportWorkerOutcome(output, statusID, err)
 		return err
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
 	}
-	if err := recordResult(resultPath, err); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("record foreach command result: %w", err)
+	if recordErr := recordResult(resultPath, err); recordErr != nil && !errors.Is(recordErr, os.ErrNotExist) {
+		reportWorkerOutcome(output, statusID, err)
+		return fmt.Errorf("record foreach command result: %w", recordErr)
 	}
+	reportWorkerOutcome(output, statusID, err)
 	shell, err := exec.LookPath(os.Getenv("SHELL"))
 	if err != nil {
 		shell = "/bin/sh"
@@ -167,6 +165,14 @@ func sendSignal(ctx context.Context, socket string, sig syscall.Signal) error {
 	defer func() { _ = conn.Close() }()
 	_, err = conn.Write(strconv.AppendInt(nil, int64(sig), 10))
 	return err
+}
+
+func reportWorkerOutcome(output io.Writer, statusID string, err error) {
+	if err != nil {
+		reportStatus(output, statusID, "error", err.Error())
+		return
+	}
+	reportStatus(output, statusID, "done", "")
 }
 
 func reportStatus(output io.Writer, id, state, message string) {

@@ -15,22 +15,9 @@ import (
 var rexCursorPosition = regexp.MustCompile(`\x1b\[([0-9]+);([0-9]+)H$`)
 
 func dispatchShellInput(ctx context.Context, run batchRun, block, directory, command string, fresh bool) (bool, error) {
-	var tracked bool
-	ticks := time.Tick(50 * time.Millisecond)
-	for {
-		var err error
-		tracked, err = checkShellInput(ctx, run, block, directory, fresh)
-		if err == nil {
-			break
-		}
-		if !fresh {
-			return false, err
-		}
-		select {
-		case <-ctx.Done():
-			return false, err
-		case <-ticks:
-		}
+	tracked, err := waitForShellInput(ctx, run, block, directory, fresh)
+	if err != nil {
+		return false, err
 	}
 	if run.herdr.active() {
 		return tracked, run.herdr.runInput(ctx, block, command)
@@ -42,36 +29,74 @@ func dispatchShellInput(ctx context.Context, run batchRun, block, directory, com
 	return tracked, writeTerminalInput(ctx, run, block, input)
 }
 
+func waitForShellInput(ctx context.Context, run batchRun, block, directory string, fresh bool) (bool, error) {
+	if !fresh {
+		return checkShellInput(ctx, run, block, directory, false)
+	}
+	marker := filepath.Join(filepath.Dir(commandTabSocket(run.tabKey(block))), shellInputMarker)
+	probeDelay := processProbeInitial
+	nextProbe := time.Now().Add(probeDelay)
+	lastErr := errors.New("waiting for the shell prompt to become ready")
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			tracked, err := checkShellMarker(ctx, run, block, directory)
+			if err == nil {
+				return tracked, nil
+			}
+			lastErr = err
+		} else if !time.Now().Before(nextProbe) {
+			err := checkFallbackShellInput(ctx, run, block, true)
+			if err == nil {
+				return false, nil
+			}
+			lastErr = err
+			probeDelay = nextWaitDelay(probeDelay, waitBackoffMax)
+			nextProbe = time.Now().Add(probeDelay)
+		}
+		if err := waitDelay(ctx, localWaitInterval); err != nil {
+			return false, lastErr
+		}
+	}
+}
+
 func checkShellInput(ctx context.Context, run batchRun, block, directory string, fresh bool) (bool, error) {
 	marker := filepath.Join(filepath.Dir(commandTabSocket(run.tabKey(block))), shellInputMarker)
 	if _, err := os.Stat(marker); err == nil {
-		ready, err := sendTabCommand(ctx, run.tabKey(block), tabCommand{Directory: directory, CheckPrompt: true})
-		if err != nil {
-			return false, err
-		}
-		if !ready {
-			return false, errors.New("the shell is unavailable")
-		}
-		return true, nil
+		return checkShellMarker(ctx, run, block, directory)
 	}
-	var process terminalProcess
-	if err := run.process(ctx, block, &process); err != nil {
+	return false, checkFallbackShellInput(ctx, run, block, fresh)
+}
+
+func checkShellMarker(ctx context.Context, run batchRun, block, directory string) (bool, error) {
+	ready, err := sendTabCommand(ctx, run.tabKey(block), tabCommand{Directory: directory, CheckPrompt: true})
+	if err != nil {
 		return false, err
 	}
+	if !ready {
+		return false, errors.New("the shell is unavailable")
+	}
+	return true, nil
+}
+
+func checkFallbackShellInput(ctx context.Context, run batchRun, block string, fresh bool) error {
+	var process terminalProcess
+	if err := run.process(ctx, block, &process); err != nil {
+		return err
+	}
 	if !foregroundShell(process) {
-		return false, errors.New("the command pane is busy or its shell has exited")
+		return errors.New("the command pane is busy or its shell has exited")
 	}
 	if fresh && isZsh(process.Foreground) {
-		return false, errors.New("waiting for the Zsh prompt to become ready")
+		return errors.New("waiting for the Zsh prompt to become ready")
 	}
 	if run.herdr.desktop != nil {
 		// Core checks for unfinished input before each send.
-		return false, nil
+		return nil
 	}
 	if run.herdr.active() {
-		return false, run.herdr.checkPrompt(ctx, block)
+		return run.herdr.checkPrompt(ctx, block)
 	}
-	return false, checkOlderPrompt(ctx, run, block)
+	return checkOlderPrompt(ctx, run, block)
 }
 
 func isZsh(process *terminalProcessInfo) bool {
@@ -127,8 +152,8 @@ func hasShellPromptSuffix(text string) bool {
 	return strings.HasSuffix(text, "$") || strings.HasSuffix(text, "%") || strings.HasSuffix(text, "#") || strings.HasSuffix(text, ">") || strings.HasSuffix(text, "❯")
 }
 
-func refreshShellJob(ctx context.Context, run batchRun, item *job) bool {
-	records, err := run.statuses(ctx, item.block)
+func refreshShellJob(ctx context.Context, observer paneObserver, item *job) bool {
+	records, err := observer.statuses(ctx, item.block)
 	if err != nil {
 		return false
 	}

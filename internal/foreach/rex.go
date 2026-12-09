@@ -100,6 +100,13 @@ func (j job) sameLane(other job) bool {
 
 func (j job) tracksShell() bool { return !j.shellAt.IsZero() }
 
+type paneObserver interface {
+	agentState(ctx context.Context, block string) (string, bool)
+	process(ctx context.Context, block string, process *terminalProcess) error
+	statuses(ctx context.Context, block string) ([]programStatus, error)
+	worktreePanes(ctx context.Context) (map[string]worktreePanes, error)
+}
+
 type batchRun struct {
 	command Command
 	herdr   herdrClient
@@ -108,6 +115,13 @@ type batchRun struct {
 	queue   []queuedItem
 	results string
 	panes   map[string]worktreePanes
+}
+
+func (r batchRun) agentState(ctx context.Context, block string) (string, bool) {
+	if !r.herdr.active() {
+		return "", false
+	}
+	return r.herdr.observeAgent(ctx, block, "").state, true
 }
 
 func (r batchRun) blockCall(ctx context.Context, block string, result any, method string, args ...string) error {
@@ -167,6 +181,13 @@ func (r batchRun) forwardInterrupt(ctx context.Context, jobs []job, sig syscall.
 	return errors.Join(context.Cause(ctx), r.signal(signalCtx, jobs, sig))
 }
 
+func (r batchRun) hasRexSession() bool {
+	if r.herdr.active() {
+		return false
+	}
+	return r.session != ""
+}
+
 func (r batchRun) herdrStatusPath(block string) string {
 	return filepath.Join(filepath.Dir(commandTabSocket(r.tabKey(block))), "status")
 }
@@ -177,19 +198,6 @@ func (r batchRun) herdrStatuses(block string) ([]programStatus, error) {
 		return nil, nil
 	}
 	return records, err
-}
-
-func (r batchRun) jobError(ctx context.Context, item *job, exit terminalExit) error {
-	fallback := cmp.Or(exit.Error, fmt.Sprintf("exit status %d", exit.Code))
-	statuses, err := r.statuses(ctx, item.block)
-	if err == nil {
-		for _, status := range statuses {
-			if status.ID == item.statusID {
-				return errors.New(cmp.Or(status.Message, fallback))
-			}
-		}
-	}
-	return errors.New(fallback)
 }
 
 func (r *batchRun) launch(ctx context.Context, sessionLabel string, member timber.WorktreeRef, executable string, item job, task Task) (string, error) {
@@ -257,22 +265,22 @@ func (r *batchRun) newWindow(ctx context.Context, first bool, opts []string) (re
 	return window, err
 }
 
+func (r batchRun) observer(ctx context.Context) (paneObserver, error) {
+	if r.hasRexSession() {
+		return fetchRexSnapshot(ctx, r)
+	}
+	return newCachedObserver(r), nil
+}
+
 func (r *batchRun) prepare(ctx context.Context, label, agent string) (map[string]string, error) {
 	id, err := findBatchSession(ctx, *r, label, agent)
 	if err != nil {
 		return nil, err
 	}
 	r.session = id
-	r.panes, err = findWorktreePanes(ctx, *r)
+	active, err := r.preparePanes(ctx, agent)
 	if err != nil {
 		return nil, err
-	}
-	var active map[string]string
-	if agent != "" {
-		active, err = findAgents(ctx, *r)
-		if err != nil {
-			return nil, err
-		}
 	}
 	if r.results == "" {
 		r.results, err = os.MkdirTemp("", "timber-foreach-")
@@ -281,6 +289,29 @@ func (r *batchRun) prepare(ctx context.Context, label, agent string) (map[string
 		}
 	}
 	return active, nil
+}
+
+func (r *batchRun) preparePanes(ctx context.Context, agent string) (map[string]string, error) {
+	if r.hasRexSession() {
+		snapshot, err := fetchRexSnapshot(ctx, *r)
+		if err != nil {
+			return nil, err
+		}
+		r.panes = snapshot.panes
+		if agent == "" {
+			return nil, nil
+		}
+		return snapshot.activeAgents()
+	}
+	var err error
+	r.panes, err = findWorktreePanes(ctx, *r)
+	if err != nil {
+		return nil, err
+	}
+	if agent == "" {
+		return nil, nil
+	}
+	return findAgents(ctx, *r)
 }
 
 func (r batchRun) process(ctx context.Context, block string, process *terminalProcess) error {
@@ -304,33 +335,11 @@ func (r batchRun) recordAgentBaseline(ctx context.Context, block string, item *j
 }
 
 func (r batchRun) refresh(ctx context.Context, jobs []job) []job {
-	return updateJobs(jobs, func(item *job) {
-		if item.tracksShell() && refreshShellJob(ctx, r, item) {
-			return
-		}
-		var process terminalProcess
-		err := r.process(ctx, item.block, &process)
-		if ctx.Err() != nil {
-			return
-		}
-		if readJobResult(item) {
-			return
-		}
-		if err != nil {
-			item.done, item.exited, item.err = true, true, err
-			return
-		}
-		if process.LastExit != nil {
-			item.done, item.exited, item.sent = true, true, false
-			if process.LastExit.Code != 0 {
-				item.err = r.jobError(ctx, item, *process.LastExit)
-			}
-			return
-		}
-		if item.agent {
-			refreshAgentJob(ctx, r, item, process)
-		}
-	})
+	observer, err := r.observer(ctx)
+	if err != nil {
+		observer = newCachedObserver(r)
+	}
+	return refreshJobs(ctx, observer, jobs)
 }
 
 func (r batchRun) sendKey(ctx context.Context, block, key string) error {
@@ -486,6 +495,56 @@ func (r batchRun) windowOptions(sessionLabel string, member timber.WorktreeRef, 
 		label = "@" + label
 	}
 	return append(opts, label)
+}
+
+func (r batchRun) worktreePanes(ctx context.Context) (map[string]worktreePanes, error) {
+	return findWorktreePanes(ctx, r)
+}
+
+func jobError(ctx context.Context, observer paneObserver, item *job, exit terminalExit) error {
+	fallback := cmp.Or(exit.Error, fmt.Sprintf("exit status %d", exit.Code))
+	statuses, err := observer.statuses(ctx, item.block)
+	if err == nil {
+		for _, status := range statuses {
+			if status.ID == item.statusID {
+				return errors.New(cmp.Or(status.Message, fallback))
+			}
+		}
+	}
+	return errors.New(fallback)
+}
+
+func refreshJobs(ctx context.Context, observer paneObserver, jobs []job) []job {
+	return updateJobs(jobs, func(item *job) {
+		if item.tracksShell() && refreshShellJob(ctx, observer, item) {
+			return
+		}
+		if readJobResult(item) {
+			return
+		}
+		var process terminalProcess
+		err := observer.process(ctx, item.block, &process)
+		if ctx.Err() != nil {
+			return
+		}
+		if readJobResult(item) {
+			return
+		}
+		if err != nil {
+			item.done, item.exited, item.err = true, true, err
+			return
+		}
+		if process.LastExit != nil {
+			item.done, item.exited, item.sent = true, true, false
+			if process.LastExit.Code != 0 {
+				item.err = jobError(ctx, observer, item, *process.LastExit)
+			}
+			return
+		}
+		if item.agent {
+			refreshAgentJob(ctx, observer, item, process)
+		}
+	})
 }
 
 func signalFailures(results []job) error {

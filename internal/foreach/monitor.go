@@ -101,11 +101,15 @@ func initialRun(ctx context.Context, run batchRun, root, name string, members []
 
 func watch(ctx context.Context, run batchRun, label string, members []timber.WorktreeRef, agent string, limit int, dispatch waveDispatch, input io.Reader, output io.Writer) (batchRun, bool, error) {
 	if !terminal.IsInteractive(input) {
-		run = watchText(ctx, run, dispatch, limit)
+		run = watchText(ctx, run, label, dispatch, limit)
 		return run, false, nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var watcher *rexWatcher
+	if !run.herdr.active() {
+		watcher = startRexWatcher(ctx, run, label)
+	}
 	editor := textarea.New()
 	editor.SetHeight(3)
 	editor.CharLimit = 0
@@ -121,6 +125,7 @@ func watch(ctx context.Context, run batchRun, label string, members []timber.Wor
 		members:   members,
 		selection: worktreeSelection{disabled: make(map[string]bool)},
 		ctx:       ctx,
+		watcher:   watcher,
 		agent:     agent,
 		limit:     limit,
 		queue:     run.queue,
@@ -136,6 +141,9 @@ func watch(ctx context.Context, run batchRun, label string, members []timber.Wor
 	}
 	_, err := tea.NewProgram(screen, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(input), tea.WithOutput(output)).Run()
 	cancel()
+	if watcher != nil {
+		watcher.wait()
+	}
 	if screen.inflight != nil {
 		<-screen.inflight.done
 		screen.accept(screen.inflight.message)
@@ -150,7 +158,10 @@ func watch(ctx context.Context, run batchRun, label string, members []timber.Wor
 	return screen.run, screen.detached, err
 }
 
-func watchText(ctx context.Context, run batchRun, dispatch waveDispatch, limit int) batchRun {
+func watchText(ctx context.Context, run batchRun, label string, dispatch waveDispatch, limit int) batchRun {
+	if !run.herdr.active() {
+		return watchTextRex(ctx, run, label, dispatch, limit)
+	}
 	for watchPending(run) {
 		run.jobs = run.refresh(ctx, run.jobs)
 		run = drainTextQueue(ctx, run, dispatch, limit)
@@ -165,6 +176,43 @@ func watchText(ctx context.Context, run batchRun, dispatch waveDispatch, limit i
 		case <-ctx.Done():
 			return run
 		case <-time.After(interval):
+		}
+	}
+	return run
+}
+
+func watchTextRex(ctx context.Context, run batchRun, label string, dispatch waveDispatch, limit int) batchRun {
+	if !watchPending(run) {
+		return run
+	}
+	watchCtx, cancel := context.WithCancel(ctx)
+	watcher := startRexWatcher(watchCtx, run, label)
+	defer func() {
+		cancel()
+		watcher.wait()
+	}()
+	var minSeq uint64
+	for watchPending(run) {
+		select {
+		case <-ctx.Done():
+			return run
+		case <-watcher.updates():
+		}
+		update := watcher.current()
+		if update.snapshot == nil {
+			continue
+		}
+		if update.syncSeq < minSeq {
+			continue
+		}
+		run.jobs = refreshJobs(ctx, update.snapshot, run.jobs)
+		before := len(run.jobs)
+		run = drainTextQueue(ctx, run, dispatch, limit)
+		if !watchPending(run) {
+			break
+		}
+		if len(run.jobs) > before {
+			minSeq = watcher.syncSession(run.session)
 		}
 	}
 	return run
@@ -205,6 +253,8 @@ type monitor struct {
 	selection worktreeSelection
 	rows      []worktreeStatus
 	ctx       context.Context
+	watcher   *rexWatcher
+	minSeq    uint64
 	agent     string
 	limit     int
 	queue     []queuedItem
@@ -224,6 +274,9 @@ type monitor struct {
 }
 
 func (m *monitor) Init() tea.Cmd {
+	if m.watcher != nil {
+		return tea.Batch(m.editor.Focus(), m.awaitWatcher())
+	}
 	return tea.Batch(m.editor.Focus(), m.refresh())
 }
 
@@ -235,17 +288,14 @@ func (m *monitor) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.resize(message)
 	case jobsMessage:
 		return m, m.updateJobs(message)
+	case rexUpdateMessage:
+		return m, m.applyRexUpdate(message.update)
 	case refreshMessage:
 		if message.round == m.round {
 			return m, m.refresh()
 		}
 	case dispatchMessage:
-		if message.fromQueue {
-			m.acceptQueued(message)
-		} else {
-			m.accept(message)
-		}
-		return m, m.refresh()
+		return m, m.handleDispatch(message)
 	case signalMessage:
 		if message.err != nil {
 			m.notice = message.err.Error()
@@ -299,6 +349,58 @@ func (m *monitor) acceptQueued(message dispatchMessage) {
 		return
 	}
 	m.mergeRun(message.run)
+}
+
+func (m *monitor) applyRexRows(update rexWatchUpdate) {
+	rows, err := observeWorktrees(m.ctx, update.snapshot, m.members, update.legacy)
+	if err != nil {
+		return
+	}
+	m.rows = rows
+	if update.syncSeq >= m.minSeq {
+		m.run.session = update.session
+	}
+	if m.agent == "" {
+		if name := attachedAgent(m.rows); name != "" {
+			m.setAgent(name)
+		}
+	}
+}
+
+func (m *monitor) applyRexUpdate(update rexWatchUpdate) tea.Cmd {
+	next := m.awaitWatcher()
+	if update.err != nil {
+		m.notice = update.err.Error()
+		return next
+	}
+	if update.snapshot == nil {
+		return next
+	}
+	m.applyRexRows(update)
+	if update.syncSeq < m.minSeq || m.submitting() {
+		return next
+	}
+	m.run.jobs = refreshJobs(m.ctx, update.snapshot, m.run.jobs)
+	m.cleanFinishedResults()
+	if drain := m.drainQueue(); drain != nil {
+		return tea.Batch(next, drain)
+	}
+	return next
+}
+
+func (m *monitor) awaitWatcher() tea.Cmd {
+	if m.watcher == nil {
+		return nil
+	}
+	ctx, watcher := m.ctx, m.watcher
+	return func() tea.Msg {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-watcher.updates():
+			return rexUpdateMessage{update: watcher.current()}
+		}
+	}
 }
 
 func (m *monitor) cleanFinishedResults() {
@@ -362,6 +464,20 @@ func (m *monitor) effectiveJobs() []job {
 		effective = append(effective, job{repo: item.member.Repo, agent: item.isAgent()})
 	}
 	return effective
+}
+
+func (m *monitor) handleDispatch(message dispatchMessage) tea.Cmd {
+	if message.fromQueue {
+		m.acceptQueued(message)
+	} else {
+		m.accept(message)
+	}
+	if m.watcher != nil {
+		m.minSeq = m.watcher.syncSession(m.run.session)
+		return nil
+	}
+	m.round++
+	return m.refresh()
 }
 
 func (m *monitor) hasPendingWork() bool {
@@ -512,8 +628,12 @@ func (m *monitor) moveSelection(delta int) {
 func (m *monitor) refresh() tea.Cmd {
 	run, round, ctx, members, label := m.run, m.round, m.ctx, m.members, m.label
 	return func() tea.Msg {
-		jobs := run.refresh(ctx, run.jobs)
-		rows, session, err := readDashboard(ctx, run, label, members)
+		observer, err := run.observer(ctx)
+		if err != nil {
+			return jobsMessage{round: round, jobs: run.jobs, err: err}
+		}
+		jobs := refreshJobs(ctx, observer, run.jobs)
+		rows, session, err := readDashboard(ctx, run, observer, label, members)
 		return jobsMessage{round: round, jobs: jobs, rows: rows, session: session, err: err}
 	}
 }
@@ -660,9 +780,10 @@ type (
 		session string
 		err     error
 	}
-	refreshMessage  struct{ round int }
-	signalMessage   struct{ err error }
-	dispatchMessage struct {
+	rexUpdateMessage struct{ update rexWatchUpdate }
+	refreshMessage   struct{ round int }
+	signalMessage    struct{ err error }
+	dispatchMessage  struct {
 		run       batchRun
 		queued    []queuedItem
 		fromQueue bool
@@ -685,19 +806,23 @@ func inputTask(text, agent string) (Task, error) {
 	return Task{Agent: agent, Prompt: text}, nil
 }
 
-func readDashboard(ctx context.Context, run batchRun, label string, members []timber.WorktreeRef) ([]worktreeStatus, string, error) {
+func readDashboard(ctx context.Context, run batchRun, observer paneObserver, label string, members []timber.WorktreeRef) ([]worktreeStatus, string, error) {
 	if run.session == "" {
 		session, err := locateBatchSession(ctx, run, label, "")
 		if err != nil {
 			return nil, "", err
 		}
 		run.session = session.id
+		observer, err = run.observer(ctx)
+		if err != nil {
+			return nil, "", err
+		}
 		if session.legacy {
-			rows, err := observeWorktrees(ctx, run, members, session.agents)
+			rows, err := observeWorktrees(ctx, observer, members, session.agents)
 			return rows, "", err
 		}
 	}
-	rows, err := observeWorktrees(ctx, run, members, nil)
+	rows, err := observeWorktrees(ctx, observer, members, nil)
 	return rows, run.session, err
 }
 
