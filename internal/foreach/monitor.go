@@ -513,8 +513,9 @@ func (m *monitor) moveSelection(delta int) {
 func (m *monitor) refresh() tea.Cmd {
 	run, round, ctx, members, label := m.run, m.round, m.ctx, m.members, m.label
 	return func() tea.Msg {
-		jobs := run.refresh(ctx, run.jobs)
-		rows, session, err := readDashboard(ctx, run, label, members)
+		observer := newCachedObserver(run)
+		jobs := refreshJobs(ctx, observer, run.jobs)
+		rows, session, err := readDashboard(ctx, run, observer, label, members)
 		return jobsMessage{round: round, jobs: jobs, rows: rows, session: session, err: err}
 	}
 }
@@ -686,19 +687,20 @@ func inputTask(text, agent string) (Task, error) {
 	return Task{Agent: agent, Prompt: text}, nil
 }
 
-func readDashboard(ctx context.Context, run batchRun, label string, members []timber.WorktreeRef) ([]worktreeStatus, string, error) {
+func readDashboard(ctx context.Context, run batchRun, observer paneObserver, label string, members []timber.WorktreeRef) ([]worktreeStatus, string, error) {
 	if run.session == "" {
 		session, err := locateBatchSession(ctx, run, label, "")
 		if err != nil {
 			return nil, "", err
 		}
 		run.session = session.id
+		observer = newCachedObserver(run)
 		if session.legacy {
-			rows, err := observeWorktrees(ctx, run, members, session.agents)
+			rows, err := observeWorktrees(ctx, observer, members, session.agents)
 			return rows, "", err
 		}
 	}
-	rows, err := observeWorktrees(ctx, run, members, nil)
+	rows, err := observeWorktrees(ctx, observer, members, nil)
 	return rows, run.session, err
 }
 

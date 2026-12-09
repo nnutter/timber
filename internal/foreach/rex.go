@@ -485,6 +485,9 @@ func refreshJobs(ctx context.Context, observer paneObserver, jobs []job) []job {
 		if item.tracksShell() && refreshShellJob(ctx, observer, item) {
 			return
 		}
+		if readJobResult(item) {
+			return
+		}
 		var process terminalProcess
 		err := observer.process(ctx, item.block, &process)
 		if ctx.Err() != nil {
