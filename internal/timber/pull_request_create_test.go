@@ -91,7 +91,19 @@ func branchHandler(sha string) http.HandlerFunc {
 func createdPullRequestHandler(url string) http.HandlerFunc {
 	return func(writer http.ResponseWriter, _ *http.Request) {
 		writer.WriteHeader(http.StatusCreated)
-		_, _ = io.WriteString(writer, `{"number":7,"html_url":"`+url+`"}`)
+		_, _ = io.WriteString(writer, `{"number":7,"node_id":"PR_kwDO1234","html_url":"`+url+`"}`)
+	}
+}
+
+func repositoryMergeSettingsHandler(body string) http.HandlerFunc {
+	return func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(writer, body)
+	}
+}
+
+func enableAutoMergeHandler(nodeID string) http.HandlerFunc {
+	return func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(writer, `{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"id":"`+nodeID+`"}}}}`)
 	}
 }
 
@@ -393,6 +405,218 @@ func TestCreatePullRequestRequiresTitle(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "needs a title")
+}
+
+func TestCreatePullRequestEnablesAutoMergeFromRepositorySettings(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		repoPayload   string
+		expectedInput map[string]any
+	}{
+		{
+			name:        "prefers merge commit when allowed",
+			repoPayload: `{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true}`,
+			expectedInput: map[string]any{
+				"pullRequestId": "PR_kwDO1234",
+				"mergeMethod":   "MERGE",
+			},
+		},
+		{
+			name:        "falls back to squash when merge commits are disabled",
+			repoPayload: `{"allow_merge_commit":false,"allow_squash_merge":true,"allow_rebase_merge":true}`,
+			expectedInput: map[string]any{
+				"pullRequestId": "PR_kwDO1234",
+				"mergeMethod":   "SQUASH",
+			},
+		},
+		{
+			name:        "falls back to rebase when only rebase is allowed",
+			repoPayload: `{"allow_merge_commit":false,"allow_squash_merge":false,"allow_rebase_merge":true}`,
+			expectedInput: map[string]any{
+				"pullRequestId": "PR_kwDO1234",
+				"mergeMethod":   "REBASE",
+			},
+		},
+		{
+			name:        "omits mergeMethod when repository omits merge settings",
+			repoPayload: `{}`,
+			expectedInput: map[string]any{
+				"pullRequestId": "PR_kwDO1234",
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repository, runtime, github := preparePullRequestRepository(t)
+			headSHA := strings.TrimSpace(runGitCommand(t, repository.worktreePath(pullRequestBranch), "rev-parse", "HEAD"))
+			github.replaceHandler("GET /repos/owner/timber/branches/"+pullRequestBranch, branchHandler(headSHA))
+			github.replaceHandler("GET /repos/owner/timber", repositoryMergeSettingsHandler(test.repoPayload))
+			github.replaceHandler("POST /graphql", enableAutoMergeHandler("PR_kwDO1234"))
+
+			url, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), PullRequestDraft{
+				Raw:       at(testRepoName, pullRequestBranch),
+				Title:     "Add auto-merge support",
+				AutoMerge: true,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "https://github.com/owner/timber/pull/7", url)
+
+			requests := github.recorded()
+			require.Len(t, requests, 4)
+			assert.Equal(t, "GET /repos/owner/timber", requests[0].method+" "+requests[0].path)
+			assert.Equal(t, "GET /repos/owner/timber/branches/"+pullRequestBranch, requests[1].method+" "+requests[1].path)
+			assert.Equal(t, "POST /repos/owner/timber/pulls", requests[2].method+" "+requests[2].path)
+
+			mutation := requests[3]
+			assert.Equal(t, "POST /graphql", mutation.method+" "+mutation.path)
+			assert.Equal(t, "Bearer test-token", mutation.auth)
+			assert.Contains(t, mutation.body["query"], "enablePullRequestAutoMerge")
+			assert.Equal(t, map[string]any{"input": test.expectedInput}, mutation.body["variables"])
+		})
+	}
+}
+
+func TestCreatePullRequestEnablesAutoMergeWithExplicitMethod(t *testing.T) {
+	repository, runtime, github := preparePullRequestRepository(t)
+	headSHA := strings.TrimSpace(runGitCommand(t, repository.worktreePath(pullRequestBranch), "rev-parse", "HEAD"))
+	github.replaceHandler("GET /repos/owner/timber/branches/"+pullRequestBranch, branchHandler(headSHA))
+	github.replaceHandler("POST /graphql", enableAutoMergeHandler("PR_kwDO1234"))
+
+	url, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), PullRequestDraft{
+		Raw:         at(testRepoName, pullRequestBranch),
+		Title:       "Add auto-merge support",
+		AutoMerge:   true,
+		MergeMethod: PullRequestSquashMerge{},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "https://github.com/owner/timber/pull/7", url)
+
+	requests := github.recorded()
+	require.Len(t, requests, 3)
+	assert.Equal(t, "GET /repos/owner/timber/branches/"+pullRequestBranch, requests[0].method+" "+requests[0].path)
+	assert.Equal(t, "POST /repos/owner/timber/pulls", requests[1].method+" "+requests[1].path)
+	assert.Equal(t, "POST /graphql", requests[2].method+" "+requests[2].path)
+	assert.Equal(t, map[string]any{
+		"input": map[string]any{
+			"pullRequestId": "PR_kwDO1234",
+			"mergeMethod":   "SQUASH",
+		},
+	}, requests[2].body["variables"])
+}
+
+func TestCreatePullRequestRejectsInvalidAutoMergeOptions(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		draft       PullRequestDraft
+		errContains string
+	}{
+		{
+			name: "draft with auto-merge",
+			draft: PullRequestDraft{
+				Raw:       at(testRepoName, pullRequestBranch),
+				Title:     "Add auto-merge support",
+				Draft:     true,
+				AutoMerge: true,
+			},
+			errContains: "draft",
+		},
+		{
+			name: "merge method without auto-merge",
+			draft: PullRequestDraft{
+				Raw:         at(testRepoName, pullRequestBranch),
+				Title:       "Add auto-merge support",
+				MergeMethod: PullRequestSquashMerge{},
+			},
+			errContains: "--auto-merge",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, runtime, github := preparePullRequestRepository(t)
+
+			_, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), test.draft)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), test.errContains)
+			assert.Empty(t, github.recorded())
+		})
+	}
+}
+
+func TestCreatePullRequestReportsURLWhenAutoMergeFails(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		pullsHandler   http.HandlerFunc
+		graphqlHandler http.HandlerFunc
+		errContains    string
+	}{
+		{
+			name:         "GraphQL error",
+			pullsHandler: createdPullRequestHandler("https://github.com/owner/timber/pull/7"),
+			graphqlHandler: func(writer http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(writer, `{"errors":[{"message":"Auto merge is not allowed for this repository"}]}`)
+			},
+			errContains: "Auto merge is not allowed for this repository",
+		},
+		{
+			name: "missing node ID",
+			pullsHandler: func(writer http.ResponseWriter, _ *http.Request) {
+				writer.WriteHeader(http.StatusCreated)
+				_, _ = io.WriteString(writer, `{"number":7,"html_url":"https://github.com/owner/timber/pull/7"}`)
+			},
+			errContains: "node ID",
+		},
+		{
+			name:         "missing confirmation in GraphQL response",
+			pullsHandler: createdPullRequestHandler("https://github.com/owner/timber/pull/7"),
+			graphqlHandler: func(writer http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(writer, `{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"id":""}}}}`)
+			},
+			errContains: "did not confirm auto-merge",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repository, runtime, github := preparePullRequestRepository(t)
+			headSHA := strings.TrimSpace(runGitCommand(t, repository.worktreePath(pullRequestBranch), "rev-parse", "HEAD"))
+			github.replaceHandler("GET /repos/owner/timber/branches/"+pullRequestBranch, branchHandler(headSHA))
+			github.replaceHandler("POST /repos/owner/timber/pulls", test.pullsHandler)
+			if test.graphqlHandler != nil {
+				github.replaceHandler("POST /graphql", test.graphqlHandler)
+			}
+
+			_, err := runtime.CreatePullRequest(t.Context(), strings.NewReader(""), PullRequestDraft{
+				Raw:         at(testRepoName, pullRequestBranch),
+				Title:       "Add auto-merge support",
+				AutoMerge:   true,
+				MergeMethod: PullRequestRebaseMerge{},
+			})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "https://github.com/owner/timber/pull/7")
+			assert.Contains(t, err.Error(), test.errContains)
+		})
+	}
+}
+
+func TestParsePullRequestMergeMethod(t *testing.T) {
+	for _, test := range []struct {
+		input    string
+		expected PullRequestMergeMethod
+	}{
+		{input: "merge", expected: PullRequestMergeCommit{}},
+		{input: "squash", expected: PullRequestSquashMerge{}},
+		{input: "rebase", expected: PullRequestRebaseMerge{}},
+	} {
+		t.Run(test.input, func(t *testing.T) {
+			method, err := ParsePullRequestMergeMethod(test.input)
+			require.NoError(t, err)
+			assert.Equal(t, test.expected, method)
+		})
+	}
+
+	for _, input := range []string{"", "fast-forward", "MERGE"} {
+		t.Run("rejects_"+input, func(t *testing.T) {
+			_, err := ParsePullRequestMergeMethod(input)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "invalid merge method")
+		})
+	}
 }
 
 func TestGitHubRepositoryFromRemoteURL(t *testing.T) {

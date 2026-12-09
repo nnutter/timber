@@ -92,6 +92,8 @@ timber todo --json
 timber pr create feature/login@owner/repo --title "Add login" --body "Adds login."
 # Merge somewhere other than the branch's upstream, or open a draft:
 timber pr create feature/login@owner/repo --title "Add login" --base develop --draft
+# Enable GitHub auto-merge (uses the repository's allowed merge strategy unless --merge-method is set):
+timber pr create feature/login@owner/repo --title "Add login" --auto-merge --merge-method squash
 
 # Tag the fetched tip of origin's default branch and push the tag.
 timber bump --patch @owner/repo
@@ -148,6 +150,8 @@ timber move feature/login@owner/repo ../login
   The repository comes from the branch's upstream remote, so a branch that tracks `upstream/master` opens the pull request on the `upstream` remote's GitHub repository.
   The base branch is the branch's upstream branch, or `--base`.
   A branch that tracks its own name, or tracks no remote branch, needs `--base`.
+  `--auto-merge` enables GitHub auto-merge after the pull request opens, selecting the first allowed merge strategy from the repository (`merge`, `squash`, then `rebase`) unless `--merge-method` names one.
+  `--auto-merge` cannot be combined with `--draft`, and `--merge-method` requires `--auto-merge`.
   Only `github.com` hosts are supported.
 - `list` and `prune` default to every registered repository: always qualify cleanup with `@<repo>`. `repo remove`, `repo rename`, `repo import`, and `repo fix` are broader operations requiring explicit approval. `repo fix` moves bare repositories into the worktree root, rewrites worktree links, and records `push.default=current`.
   Import relocates existing clean checkouts and requires a `trash`

@@ -254,9 +254,13 @@ func (runtime Runtime) CreateManagedWorktree(ctx context.Context, input io.Reade
 //
 // Every request names the base repository and the base branch. GitHub otherwise
 // chooses a base, and from a fork it chooses the fork's source repository.
+//
+// When draft.AutoMerge is set, it enables GitHub auto-merge after opening the
+// pull request, choosing a merge method from the repository's allowed
+// strategies unless draft.MergeMethod specifies one.
 func (runtime Runtime) CreatePullRequest(ctx context.Context, input io.Reader, draft PullRequestDraft) (string, error) {
-	if strings.TrimSpace(draft.Title) == "" {
-		return "", fmt.Errorf("a pull request needs a title")
+	if err := draft.validate(); err != nil {
+		return "", err
 	}
 	target, err := runtime.pullRequestTarget(input, draft)
 	if err != nil {
@@ -272,27 +276,7 @@ func (runtime Runtime) CreatePullRequest(ctx context.Context, input io.Reader, d
 		return "", err
 	}
 
-	if err := target.ensurePushed(ctx, runtime, client); err != nil {
-		return "", err
-	}
-
-	request := github.CreatePullRequest{
-		Title: new(draft.Title),
-		Head:  target.head,
-		Base:  target.base,
-		Draft: new(draft.Draft),
-	}
-	if draft.Body != "" {
-		request.Body = new(draft.Body)
-	}
-	pullRequest, _, err := client.PullRequests.Create(ctx, target.owner, target.repo, request)
-	if err != nil {
-		return "", fmt.Errorf("create pull request from %s into %s: %w", target.head, target.base, err)
-	}
-	if url := pullRequest.GetHTMLURL(); url != "" {
-		return url, nil
-	}
-	return "", fmt.Errorf("GitHub created a pull request without a URL")
+	return target.publish(ctx, runtime, client, draft)
 }
 
 // FixRepos moves legacy bare repositories into the worktree root, records the
