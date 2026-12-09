@@ -23,6 +23,13 @@ type PullRequestDraft struct {
 	Draft bool
 }
 
+func (draft PullRequestDraft) validate() error {
+	if strings.TrimSpace(draft.Title) == "" {
+		return fmt.Errorf("a pull request needs a title")
+	}
+	return nil
+}
+
 // pullRequestTarget identifies the repository, branch, and commit a pull
 // request would publish.
 type pullRequestTarget struct {
@@ -34,6 +41,24 @@ type pullRequestTarget struct {
 	base         string
 	headSHA      string
 	worktreePath string
+}
+
+// createPullRequest opens the pull request on GitHub and returns its response.
+func (target pullRequestTarget) createPullRequest(ctx context.Context, client *github.Client, draft PullRequestDraft) (*github.PullRequest, error) {
+	request := github.CreatePullRequest{
+		Title: new(draft.Title),
+		Head:  target.head,
+		Base:  target.base,
+		Draft: new(draft.Draft),
+	}
+	if draft.Body != "" {
+		request.Body = new(draft.Body)
+	}
+	pullRequest, _, err := client.PullRequests.Create(ctx, target.owner, target.repo, request)
+	if err != nil {
+		return nil, fmt.Errorf("create pull request from %s into %s: %w", target.head, target.base, err)
+	}
+	return pullRequest, nil
 }
 
 // ensurePushed makes sure GitHub has the worktree's commit on the branch before
