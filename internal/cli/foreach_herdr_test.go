@@ -188,6 +188,10 @@ func isolatedHerdrServer(t *testing.T, herdr, zsh string, environment []string) 
 	ctx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
 	server := exec.CommandContext(ctx, herdr, "server")
 	server.Env = environment
+	server.Cancel = func() error {
+		return server.Process.Signal(syscall.SIGTERM)
+	}
+	server.WaitDelay = 5 * time.Second
 	require.NoError(t, server.Start())
 	t.Cleanup(func() {
 		stop()

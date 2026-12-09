@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"syscall"
 	"unicode"
+
+	"github.com/nnutter/timber/internal/process"
 )
 
 const WorkerCommand = "__foreach-run"
@@ -65,7 +67,7 @@ func recordResult(path string, jobErr error) error {
 
 func runJob(directory, socket, statusID string, arguments []string, input io.Reader, output, diagnostic io.Writer) error {
 	command := terminalCommand(directory, arguments, input, output, diagnostic)
-	return runWorkerCommand(command, socket, func() { reportStatus(output, statusID, "working", "") })
+	return runWorkerCommand(context.Background(), command, socket, func() { reportStatus(output, statusID, "working", "") })
 }
 
 func terminalCommand(directory string, arguments []string, input io.Reader, output, diagnostic io.Writer) *exec.Cmd {
@@ -74,7 +76,10 @@ func terminalCommand(directory string, arguments []string, input io.Reader, outp
 	return command
 }
 
-func runWorkerCommand(command *exec.Cmd, socket string, started func()) error {
+func runWorkerCommand(ctx context.Context, command *exec.Cmd, socket string, started func()) error {
+	if err := ctx.Err(); err != nil {
+		return context.Cause(ctx)
+	}
 	if err := os.Mkdir(filepath.Dir(socket), 0o700); err != nil {
 		return fmt.Errorf("create signal directory: %w", err)
 	}
@@ -91,6 +96,10 @@ func runWorkerCommand(command *exec.Cmd, socket string, started func()) error {
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", command.Args[0], err)
 	}
+	stopShutdown := context.AfterFunc(ctx, func() {
+		signalCommand(command, shutdownSignal(ctx))
+		signalCommand(command, syscall.SIGCONT)
+	})
 	started()
 	stopped := make(chan struct{})
 	go func() {
@@ -98,6 +107,7 @@ func runWorkerCommand(command *exec.Cmd, socket string, started func()) error {
 		receiveSignals(listener, command)
 	}()
 	err = command.Wait()
+	stopShutdown()
 	_ = listener.Close()
 	<-stopped
 	return err
@@ -120,16 +130,30 @@ func receiveSignals(listener *net.UnixConn, command *exec.Cmd) {
 		default:
 			continue
 		}
-		// Rex starts the worker as the foreground process group leader. The
-		// child shares that group so interactive agents retain their terminal.
-		if command.SysProcAttr != nil && foregroundCommand(command) {
-			_ = syscall.Kill(-command.Process.Pid, sig)
-		} else if syscall.Getpgrp() == os.Getpid() {
-			_ = syscall.Kill(-os.Getpid(), sig)
-		} else {
-			_ = command.Process.Signal(sig)
-		}
+		signalCommand(command, sig)
 	}
+}
+
+func signalCommand(command *exec.Cmd, sig syscall.Signal) {
+	if command.Process == nil {
+		return
+	}
+	// Rex starts the worker as the foreground process group leader. The
+	// child shares that group so interactive agents retain their terminal.
+	if command.SysProcAttr != nil && foregroundCommand(command) {
+		_ = syscall.Kill(-command.Process.Pid, sig)
+	} else if syscall.Getpgrp() == os.Getpid() {
+		_ = syscall.Kill(-os.Getpid(), sig)
+	} else {
+		_ = command.Process.Signal(sig)
+	}
+}
+
+func shutdownSignal(ctx context.Context) syscall.Signal {
+	if sig, ok := process.InterruptSignal(ctx); ok {
+		return sig
+	}
+	return syscall.SIGHUP
 }
 
 func foregroundCommand(command *exec.Cmd) bool { return command.SysProcAttr.Foreground }

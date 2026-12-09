@@ -45,10 +45,13 @@ type commandTab struct {
 	agent      bool
 	statusPath string
 	mu         sync.Mutex
+	workers    sync.WaitGroup
 }
 
-func (t *commandTab) accept(connection *net.UnixConn) {
+func (t *commandTab) accept(ctx context.Context, connection *net.UnixConn) {
 	defer func() { _ = connection.Close() }()
+	stopClose := context.AfterFunc(ctx, func() { _ = connection.Close() })
+	defer stopClose()
 	_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
 	var command tabCommand
 	if err := json.UnmarshalDecode(jsontext.NewDecoder(connection), &command); err != nil {
@@ -64,6 +67,9 @@ func (t *commandTab) accept(connection *net.UnixConn) {
 		return
 	}
 	defer t.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	if command.CheckPrompt {
 		t.checkPrompt(reply)
 		return
@@ -77,7 +83,7 @@ func (t *commandTab) accept(connection *net.UnixConn) {
 		_ = restore()
 		return
 	}
-	t.runPrepared(command, restore)
+	t.runPrepared(ctx, command, restore)
 }
 
 func (t *commandTab) checkPrompt(reply *jsontext.Encoder) {
@@ -86,6 +92,14 @@ func (t *commandTab) checkPrompt(reply *jsontext.Encoder) {
 		return
 	}
 	_ = json.MarshalEncode(reply, "")
+}
+
+func (t *commandTab) close(listener *net.UnixListener) {
+	_ = listener.Close()
+	t.workers.Wait()
+	if t.prompt != nil {
+		t.prompt.close()
+	}
 }
 
 func (t *commandTab) configureHerdr(key, directory string) error {
@@ -106,12 +120,12 @@ func (t *commandTab) configureHerdr(key, directory string) error {
 	return nil
 }
 
-func (t *commandTab) execute(command tabCommand) error {
+func (t *commandTab) execute(ctx context.Context, command tabCommand) error {
 	if len(command.Arguments) == 0 {
 		return errors.New("missing command arguments")
 	}
 	child := t.foreground(command.Arguments)
-	return runWorkerCommand(child, command.Signal, func() { t.report(command.StatusID, "working", "") })
+	return runWorkerCommand(ctx, child, command.Signal, func() { t.report(command.StatusID, "working", "") })
 }
 
 func (t *commandTab) finish(command tabCommand, err error) {
@@ -165,8 +179,12 @@ func (t *commandTab) report(id, state, message string) {
 	}
 }
 
-func (t *commandTab) runPrepared(command tabCommand, restore func() error) {
-	jobErr := t.execute(command)
+func (t *commandTab) runPrepared(ctx context.Context, command tabCommand, restore func() error) {
+	jobErr := t.execute(ctx, command)
+	if ctx.Err() != nil {
+		hangupProcessGroup(t.shell)
+		return
+	}
 	if jobErr != nil {
 		_, _ = fmt.Fprintln(t.diagnostic, jobErr)
 	}
@@ -180,26 +198,26 @@ func (t *commandTab) runPrepared(command tabCommand, restore func() error) {
 	t.finish(command, errors.Join(jobErr, restoreErr))
 }
 
-func (t *commandTab) serve(listener *net.UnixListener) {
+func (t *commandTab) serve(ctx context.Context, listener *net.UnixListener) {
 	for {
 		connection, err := listener.AcceptUnix()
 		if err != nil {
 			return
 		}
-		go t.accept(connection)
+		t.workers.Go(func() { t.accept(ctx, connection) })
 	}
 }
 
-func (t *commandTab) start(listener *net.UnixListener, first tabCommand) (*exec.Cmd, error) {
+func (t *commandTab) start(ctx context.Context, listener *net.UnixListener, first tabCommand) (*exec.Cmd, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	go t.serve(listener)
+	t.workers.Go(func() { t.serve(ctx, listener) })
 	if t.agent {
 		restore, err := t.prepare()
 		if err != nil {
 			return nil, err
 		}
-		t.runPrepared(first, restore)
+		t.runPrepared(ctx, first, restore)
 		return nil, nil
 	}
 	shell, err := exec.LookPath(os.Getenv("SHELL"))
@@ -208,11 +226,18 @@ func (t *commandTab) start(listener *net.UnixListener, first tabCommand) (*exec.
 	}
 	child := t.foreground([]string{shell, "-i"})
 	if filepath.Base(shell) == "zsh" {
-		return t.startZsh(child, filepath.Dir(listener.Addr().String()), first)
+		return t.startZsh(ctx, child, filepath.Dir(listener.Addr().String()), first)
 	}
+	return t.startShell(ctx, child, first)
+}
+
+func (t *commandTab) startShell(ctx context.Context, child *exec.Cmd, first tabCommand) (*exec.Cmd, error) {
 	var jobErr error
 	if len(first.Arguments) != 0 {
-		jobErr = t.execute(first)
+		jobErr = t.execute(ctx, first)
+	}
+	if ctx.Err() != nil {
+		return nil, nil
 	}
 	if jobErr != nil {
 		_, _ = fmt.Fprintln(t.diagnostic, jobErr)
@@ -230,17 +255,22 @@ func (t *commandTab) start(listener *net.UnixListener, first tabCommand) (*exec.
 	return child, nil
 }
 
-func (t *commandTab) startZsh(child *exec.Cmd, directory string, first tabCommand) (*exec.Cmd, error) {
+func (t *commandTab) startZsh(ctx context.Context, child *exec.Cmd, directory string, first tabCommand) (*exec.Cmd, error) {
 	prompt, err := startPromptShell(child, directory, t.statusPath)
 	if err != nil {
 		return nil, err
 	}
 	t.shell = child.Process
 	t.prompt = prompt
+	stopHangup := context.AfterFunc(ctx, func() { hangupProcessGroup(child.Process) })
+	defer stopHangup()
 	if prompt.query("q", 5*time.Second) {
 		if err := os.WriteFile(filepath.Join(directory, shellInputMarker), nil, 0o600); err != nil {
 			_, _ = fmt.Fprintf(t.diagnostic, "advertise shell input: %v\n", err)
 		}
+	}
+	if ctx.Err() != nil {
+		return child, nil
 	}
 	if len(first.Arguments) == 0 {
 		return child, nil
@@ -249,7 +279,7 @@ func (t *commandTab) startZsh(child *exec.Cmd, directory string, first tabComman
 	if err != nil {
 		t.finish(first, err)
 	} else {
-		t.runPrepared(first, restore)
+		t.runPrepared(ctx, first, restore)
 	}
 	return child, nil
 }
@@ -312,25 +342,41 @@ func RunTab(ctx context.Context, directory, signalPath, resultPath, statusID, he
 	signal.Ignore(syscall.SIGTTOU)
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP)
 	defer stop()
+	stopListener := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stopListener()
 	tab := new(commandTab{directory: directory, input: file, output: output, diagnostic: diagnostic, baseline: baseline, agent: agent})
 	if err := tab.configureHerdr(herdrTab, filepath.Dir(listener.Addr().String())); err != nil {
 		return err
 	}
-	defer func() {
-		if tab.prompt != nil {
-			tab.prompt.close()
-		}
-	}()
+	defer tab.close(listener)
 	first := tabCommand{Directory: directory, Signal: signalPath, Result: resultPath, Arguments: arguments, StatusID: statusID}
-	child, err := tab.start(listener, first)
+	child, err := tab.start(ctx, listener, first)
 	if err != nil {
 		return err
 	}
+	return waitTab(ctx, child)
+}
+
+func hangupProcessGroup(proc *os.Process) {
+	if proc == nil {
+		return
+	}
+	_ = syscall.Kill(-proc.Pid, syscall.SIGHUP)
+	_ = syscall.Kill(-proc.Pid, syscall.SIGCONT)
+}
+
+func waitTab(ctx context.Context, child *exec.Cmd) error {
 	if child == nil {
 		<-ctx.Done()
 		return nil
 	}
-	return child.Wait()
+	stopShell := context.AfterFunc(ctx, func() { hangupProcessGroup(child.Process) })
+	err := child.Wait()
+	stopShell()
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 func workerTabKey(herdrTab string) (string, error) {
