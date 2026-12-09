@@ -112,7 +112,7 @@ func activeAgent(ctx context.Context, r batchRun, block string) (string, error) 
 
 // Wait until the worker advertises its worktree before unlocking the session.
 func waitForWorker(ctx context.Context, r batchRun, block, statusID string) error {
-	ticks := time.Tick(50 * time.Millisecond)
+	delay := localWaitInterval
 	for {
 		statuses, err := r.statuses(ctx, block)
 		if err != nil {
@@ -130,11 +130,10 @@ func waitForWorker(ctx context.Context, r batchRun, block, statusID string) erro
 		if process.LastExit != nil {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-ticks:
+		if err := waitDelay(ctx, delay); err != nil {
+			return err
 		}
+		delay = nextWaitDelay(delay, waitBackoffMax)
 	}
 }
 

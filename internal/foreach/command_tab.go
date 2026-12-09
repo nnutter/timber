@@ -467,24 +467,51 @@ func checkTabSocketDirectory(path string) error {
 	return nil
 }
 
+const (
+	localWaitInterval   = 50 * time.Millisecond
+	processProbeInitial = 250 * time.Millisecond
+	waitBackoffMax      = 500 * time.Millisecond
+)
+
+func nextWaitDelay(current, maximum time.Duration) time.Duration {
+	if current <= 0 {
+		return localWaitInterval
+	}
+	return min(current*2, maximum)
+}
+
+func waitDelay(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-timer.C:
+		return nil
+	}
+}
+
 func waitForCommandTab(ctx context.Context, run batchRun, block string) error {
-	ticks := time.Tick(50 * time.Millisecond)
 	path := commandTabSocket(run.tabKey(block))
+	probeDelay := processProbeInitial
+	nextProbe := time.Now().Add(probeDelay)
 	for {
 		if _, err := os.Stat(path); err == nil {
 			return nil
 		}
-		var process terminalProcess
-		if err := run.process(ctx, block, &process); err != nil {
+		if !time.Now().Before(nextProbe) {
+			var process terminalProcess
+			if err := run.process(ctx, block, &process); err != nil {
+				return err
+			}
+			if process.LastExit != nil {
+				return nil
+			}
+			probeDelay = nextWaitDelay(probeDelay, waitBackoffMax)
+			nextProbe = time.Now().Add(probeDelay)
+		}
+		if err := waitDelay(ctx, localWaitInterval); err != nil {
 			return err
-		}
-		if process.LastExit != nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-ticks:
 		}
 	}
 }
