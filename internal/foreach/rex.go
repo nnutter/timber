@@ -181,6 +181,13 @@ func (r batchRun) forwardInterrupt(ctx context.Context, jobs []job, sig syscall.
 	return errors.Join(context.Cause(ctx), r.signal(signalCtx, jobs, sig))
 }
 
+func (r batchRun) hasRexSession() bool {
+	if r.herdr.active() {
+		return false
+	}
+	return r.session != ""
+}
+
 func (r batchRun) herdrStatusPath(block string) string {
 	return filepath.Join(filepath.Dir(commandTabSocket(r.tabKey(block))), "status")
 }
@@ -258,22 +265,22 @@ func (r *batchRun) newWindow(ctx context.Context, first bool, opts []string) (re
 	return window, err
 }
 
+func (r batchRun) observer(ctx context.Context) (paneObserver, error) {
+	if r.hasRexSession() {
+		return fetchRexSnapshot(ctx, r)
+	}
+	return newCachedObserver(r), nil
+}
+
 func (r *batchRun) prepare(ctx context.Context, label, agent string) (map[string]string, error) {
 	id, err := findBatchSession(ctx, *r, label, agent)
 	if err != nil {
 		return nil, err
 	}
 	r.session = id
-	r.panes, err = findWorktreePanes(ctx, *r)
+	active, err := r.preparePanes(ctx, agent)
 	if err != nil {
 		return nil, err
-	}
-	var active map[string]string
-	if agent != "" {
-		active, err = findAgents(ctx, *r)
-		if err != nil {
-			return nil, err
-		}
 	}
 	if r.results == "" {
 		r.results, err = os.MkdirTemp("", "timber-foreach-")
@@ -282,6 +289,29 @@ func (r *batchRun) prepare(ctx context.Context, label, agent string) (map[string
 		}
 	}
 	return active, nil
+}
+
+func (r *batchRun) preparePanes(ctx context.Context, agent string) (map[string]string, error) {
+	if r.hasRexSession() {
+		snapshot, err := fetchRexSnapshot(ctx, *r)
+		if err != nil {
+			return nil, err
+		}
+		r.panes = snapshot.panes
+		if agent == "" {
+			return nil, nil
+		}
+		return snapshot.activeAgents()
+	}
+	var err error
+	r.panes, err = findWorktreePanes(ctx, *r)
+	if err != nil {
+		return nil, err
+	}
+	if agent == "" {
+		return nil, nil
+	}
+	return findAgents(ctx, *r)
 }
 
 func (r batchRun) process(ctx context.Context, block string, process *terminalProcess) error {
@@ -305,7 +335,11 @@ func (r batchRun) recordAgentBaseline(ctx context.Context, block string, item *j
 }
 
 func (r batchRun) refresh(ctx context.Context, jobs []job) []job {
-	return refreshJobs(ctx, r, jobs)
+	observer, err := r.observer(ctx)
+	if err != nil {
+		observer = newCachedObserver(r)
+	}
+	return refreshJobs(ctx, observer, jobs)
 }
 
 func (r batchRun) sendKey(ctx context.Context, block, key string) error {

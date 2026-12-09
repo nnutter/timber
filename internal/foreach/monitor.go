@@ -513,7 +513,10 @@ func (m *monitor) moveSelection(delta int) {
 func (m *monitor) refresh() tea.Cmd {
 	run, round, ctx, members, label := m.run, m.round, m.ctx, m.members, m.label
 	return func() tea.Msg {
-		observer := newCachedObserver(run)
+		observer, err := run.observer(ctx)
+		if err != nil {
+			return jobsMessage{round: round, jobs: run.jobs, err: err}
+		}
 		jobs := refreshJobs(ctx, observer, run.jobs)
 		rows, session, err := readDashboard(ctx, run, observer, label, members)
 		return jobsMessage{round: round, jobs: jobs, rows: rows, session: session, err: err}
@@ -694,7 +697,10 @@ func readDashboard(ctx context.Context, run batchRun, observer paneObserver, lab
 			return nil, "", err
 		}
 		run.session = session.id
-		observer = newCachedObserver(run)
+		observer, err = run.observer(ctx)
+		if err != nil {
+			return nil, "", err
+		}
 		if session.legacy {
 			rows, err := observeWorktrees(ctx, observer, members, session.agents)
 			return rows, "", err

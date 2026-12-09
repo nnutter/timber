@@ -51,10 +51,14 @@ func lockBatchSession(ctx context.Context, root, label string) (*os.File, error)
 }
 
 func findAgents(ctx context.Context, r batchRun) (map[string]string, error) {
-	blocks, err := agentCandidates(ctx, r)
-	if err != nil {
-		return nil, err
+	if r.hasRexSession() {
+		snapshot, err := fetchRexSnapshot(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		return snapshot.activeAgents()
 	}
+	blocks := agentCandidates(r)
 	active := make(map[string]string)
 	for _, block := range blocks {
 		id, err := activeAgent(ctx, r, block)
@@ -72,34 +76,17 @@ func findAgents(ctx context.Context, r batchRun) (map[string]string, error) {
 	return active, nil
 }
 
-func agentCandidates(ctx context.Context, r batchRun) ([]string, error) {
+func agentCandidates(r batchRun) []string {
 	if r.session == "" {
-		return nil, nil
+		return nil
 	}
 	var candidates []string
-	if r.herdr.active() {
-		for _, panes := range r.panes {
-			if panes.agent != "" {
-				candidates = append(candidates, panes.agent)
-			}
-		}
-		return candidates, nil
-	}
-	var layout struct {
-		Blocks []struct {
-			ID      string `json:"block_id"`
-			Creator string `json:"creator_name"`
-		} `json:"blocks"`
-	}
-	if err := r.call(ctx, &layout, "block", "ls", "-s", r.session, "--json"); err != nil {
-		return nil, err
-	}
-	for _, block := range layout.Blocks {
-		if block.Creator == "com.superlogical.terminal" {
-			candidates = append(candidates, block.ID)
+	for _, panes := range r.panes {
+		if panes.agent != "" {
+			candidates = append(candidates, panes.agent)
 		}
 	}
-	return candidates, nil
+	return candidates
 }
 
 func activeAgent(ctx context.Context, r batchRun, block string) (string, error) {
