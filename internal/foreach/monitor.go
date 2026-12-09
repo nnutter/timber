@@ -245,6 +245,7 @@ func (m *monitor) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.accept(message)
 		}
+		m.round++
 		return m, m.refresh()
 	case signalMessage:
 		if message.err != nil {
