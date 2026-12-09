@@ -153,11 +153,13 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 			prcreate.New(prcreate.Dependencies{
 				Create: func(ctx context.Context, input io.Reader, raw string, draft prcreate.Draft) (string, error) {
 					return runtime.CreatePullRequest(ctx, input, timber.PullRequestDraft{
-						Raw:   raw,
-						Title: draft.Title,
-						Body:  draft.Body,
-						Base:  draft.Base,
-						Draft: draft.Draft,
+						Raw:         raw,
+						Title:       draft.Title,
+						Body:        draft.Body,
+						Base:        draft.Base,
+						Draft:       draft.Draft,
+						AutoMerge:   draft.AutoMerge,
+						MergeMethod: draft.MergeMethod,
 					})
 				},
 				Complete: cliComplete.QualifiedWorktreeNames(runtime),
