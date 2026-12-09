@@ -624,3 +624,60 @@ func assertPeakTwo(t *testing.T, stateDir string) {
 	assert.NoFileExists(t, filepath.Join(stateDir, "peak.3"))
 	assert.NoFileExists(t, filepath.Join(stateDir, "peak.4"))
 }
+
+func TestForeachRexDashboardAvoidsSteadyStateBlockCallPolling(t *testing.T) {
+	t.Parallel()
+	rex, err := exec.LookPath("rex")
+	if err != nil {
+		t.Skip("Rex CLI is unavailable")
+	}
+
+	repository := newTestRepository(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repository.home, ".zshrc"), nil, 0o600))
+	registerAdditionalRepo(t, repository, "other")
+	binDir := buildTestTimberBinary(t)
+	binary := filepath.Join(binDir, "timber")
+
+	logPath := filepath.Join(t.TempDir(), "rex-calls.log")
+	wrapper := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TIMBER_TEST_REX_LOG\"\nexec \"" + rex + "\" \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "rex"), []byte(wrapper), 0o755))
+
+	environment := repository.runtime.Environment
+	for _, value := range environment {
+		if path, ok := strings.CutPrefix(value, "PATH="); ok {
+			environment = shellTestEnvironment(environment,
+				"PATH="+binDir+string(os.PathListSeparator)+path,
+				"TIMBER_TEST_REX_LOG="+logPath,
+			)
+			break
+		}
+	}
+	_, environment = isolatedRexServer(t, rex, environment)
+
+	newCommand := func(args ...string) *exec.Cmd {
+		command := exec.CommandContext(t.Context(), binary, args...)
+		command.Env = environment
+		command.Dir = repository.home
+		return command
+	}
+
+	output, err := newCommand("foreach", "quiet@repo", "--repo", "other", "--orchestrator", "rex", "--", "true").CombinedOutput()
+	require.NoError(t, err, string(output))
+
+	dashboard := startForeachDashboard(t, newCommand("foreach", "quiet", "--orchestrator", "rex"))
+	require.Eventually(t, func() bool {
+		screen := ansi.Strip(dashboard.screen.String())
+		return strings.Contains(screen, "repo") && strings.Contains(screen, "done")
+	}, 10*time.Second, 25*time.Millisecond)
+
+	// Clear setup calls and observe the idle dashboard for over two legacy poll intervals.
+	require.NoError(t, os.WriteFile(logPath, nil, 0o600))
+	time.Sleep(2500 * time.Millisecond)
+
+	logged, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	assert.Empty(t, strings.TrimSpace(string(logged)), "idle Rex dashboard must not spawn rex polling subprocesses")
+
+	dashboard.send(t, "\tq")
+	require.NoError(t, dashboard.waitExit(t))
+}

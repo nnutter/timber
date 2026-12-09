@@ -106,6 +106,10 @@ func watch(ctx context.Context, run batchRun, label string, members []timber.Wor
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var watcher *rexWatcher
+	if !run.herdr.active() {
+		watcher = startRexWatcher(ctx, run, label)
+	}
 	editor := textarea.New()
 	editor.SetHeight(3)
 	editor.CharLimit = 0
@@ -121,6 +125,7 @@ func watch(ctx context.Context, run batchRun, label string, members []timber.Wor
 		members:   members,
 		selection: worktreeSelection{disabled: make(map[string]bool)},
 		ctx:       ctx,
+		watcher:   watcher,
 		agent:     agent,
 		limit:     limit,
 		queue:     run.queue,
@@ -136,6 +141,9 @@ func watch(ctx context.Context, run batchRun, label string, members []timber.Wor
 	}
 	_, err := tea.NewProgram(screen, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(input), tea.WithOutput(output)).Run()
 	cancel()
+	if watcher != nil {
+		watcher.wait()
+	}
 	if screen.inflight != nil {
 		<-screen.inflight.done
 		screen.accept(screen.inflight.message)
@@ -245,6 +253,8 @@ type monitor struct {
 	selection worktreeSelection
 	rows      []worktreeStatus
 	ctx       context.Context
+	watcher   *rexWatcher
+	minSeq    uint64
 	agent     string
 	limit     int
 	queue     []queuedItem
@@ -264,6 +274,9 @@ type monitor struct {
 }
 
 func (m *monitor) Init() tea.Cmd {
+	if m.watcher != nil {
+		return tea.Batch(m.editor.Focus(), m.awaitWatcher())
+	}
 	return tea.Batch(m.editor.Focus(), m.refresh())
 }
 
@@ -275,18 +288,14 @@ func (m *monitor) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.resize(message)
 	case jobsMessage:
 		return m, m.updateJobs(message)
+	case rexUpdateMessage:
+		return m, m.applyRexUpdate(message.update)
 	case refreshMessage:
 		if message.round == m.round {
 			return m, m.refresh()
 		}
 	case dispatchMessage:
-		if message.fromQueue {
-			m.acceptQueued(message)
-		} else {
-			m.accept(message)
-		}
-		m.round++
-		return m, m.refresh()
+		return m, m.handleDispatch(message)
 	case signalMessage:
 		if message.err != nil {
 			m.notice = message.err.Error()
@@ -340,6 +349,58 @@ func (m *monitor) acceptQueued(message dispatchMessage) {
 		return
 	}
 	m.mergeRun(message.run)
+}
+
+func (m *monitor) applyRexRows(update rexWatchUpdate) {
+	rows, err := observeWorktrees(m.ctx, update.snapshot, m.members, update.legacy)
+	if err != nil {
+		return
+	}
+	m.rows = rows
+	if update.syncSeq >= m.minSeq {
+		m.run.session = update.session
+	}
+	if m.agent == "" {
+		if name := attachedAgent(m.rows); name != "" {
+			m.setAgent(name)
+		}
+	}
+}
+
+func (m *monitor) applyRexUpdate(update rexWatchUpdate) tea.Cmd {
+	next := m.awaitWatcher()
+	if update.err != nil {
+		m.notice = update.err.Error()
+		return next
+	}
+	if update.snapshot == nil {
+		return next
+	}
+	m.applyRexRows(update)
+	if update.syncSeq < m.minSeq || m.submitting() {
+		return next
+	}
+	m.run.jobs = refreshJobs(m.ctx, update.snapshot, m.run.jobs)
+	m.cleanFinishedResults()
+	if drain := m.drainQueue(); drain != nil {
+		return tea.Batch(next, drain)
+	}
+	return next
+}
+
+func (m *monitor) awaitWatcher() tea.Cmd {
+	if m.watcher == nil {
+		return nil
+	}
+	ctx, watcher := m.ctx, m.watcher
+	return func() tea.Msg {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-watcher.updates():
+			return rexUpdateMessage{update: watcher.current()}
+		}
+	}
 }
 
 func (m *monitor) cleanFinishedResults() {
@@ -403,6 +464,20 @@ func (m *monitor) effectiveJobs() []job {
 		effective = append(effective, job{repo: item.member.Repo, agent: item.isAgent()})
 	}
 	return effective
+}
+
+func (m *monitor) handleDispatch(message dispatchMessage) tea.Cmd {
+	if message.fromQueue {
+		m.acceptQueued(message)
+	} else {
+		m.accept(message)
+	}
+	if m.watcher != nil {
+		m.minSeq = m.watcher.syncSession(m.run.session)
+		return nil
+	}
+	m.round++
+	return m.refresh()
 }
 
 func (m *monitor) hasPendingWork() bool {
@@ -705,9 +780,10 @@ type (
 		session string
 		err     error
 	}
-	refreshMessage  struct{ round int }
-	signalMessage   struct{ err error }
-	dispatchMessage struct {
+	rexUpdateMessage struct{ update rexWatchUpdate }
+	refreshMessage   struct{ round int }
+	signalMessage    struct{ err error }
+	dispatchMessage  struct {
 		run       batchRun
 		queued    []queuedItem
 		fromQueue bool
