@@ -5,6 +5,7 @@ jactionlint = "latest"
 "github:nnutter/constable" = { version = "latest", minimum_release_age = "0" }
 "github:nnutter/fracture" = { version = "latest", minimum_release_age = "0" }
 "github:nnutter/mdlint" = { version = "latest", minimum_release_age = "0" }
+"github:nnutter/timber" = { version = "latest", minimum_release_age = "0" }
 "github:securego/gosec" = "latest"
 betterleaks = "latest"
 go = "latest"
@@ -104,7 +105,7 @@ run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 npm ci --ignore-scripts
-mise install
+mise install --locked
 mise run check
 mise run test
 '''

@@ -296,7 +296,7 @@ Restart or refresh the agent's skill catalog if it caches discovery.
 This repository uses [mise](https://mise.jdx.dev) for tools and tasks.
 
 ```bash
-mise install
+mise install --locked
 mise run setup
 mise run validate
 ```
