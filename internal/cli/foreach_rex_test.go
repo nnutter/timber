@@ -462,6 +462,10 @@ func isolatedRexServer(t *testing.T, rex string, environment []string) (func(con
 	serverCtx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
 	server := exec.CommandContext(serverCtx, rex, "server", "run", "--restore=false", "--state-dir", directory)
 	server.Env = environment
+	server.Cancel = func() error {
+		return server.Process.Signal(syscall.SIGTERM)
+	}
+	server.WaitDelay = 5 * time.Second
 	require.NoError(t, server.Start())
 	// Stopping the dedicated server also cleans up its sessions.
 	t.Cleanup(func() {
