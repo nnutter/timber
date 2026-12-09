@@ -432,7 +432,7 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `prune` | Remove clean, merged worktrees (`--dry-run`, `--prompt`) |
 | `remove` | Remove worktrees and their branches, optionally across repositories with repeatable `--repo` (`--force` overrides safety checks) |
 | `move` | Move a worktree checkout to a new path (`name[@repo] <path>`) |
-| `pr create` | Push a fast-forwardable worktree branch if needed and open a GitHub pull request (`--title`, `--body`, `--base`, `--draft`) |
+| `pr create` | Push a fast-forwardable worktree branch if needed and open a GitHub pull request (`--title`, `--body`, `--base`, `--draft`, `--auto-merge`, `--merge-method`) |
 | `stack init` | Initialize a `gh stack` from the current worktree or create/adopt stacked worktrees (`--base`) |
 | `stack add` | Create a stacked worktree on top of the current worktree and register it with `gh stack` |
 | `stack rebase` | Cascade `git rebase` across the worktrees of the active stack (`--upstack`, `--downstack`, `--no-trunk`, `--continue`, `--abort`) |
