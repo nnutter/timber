@@ -136,6 +136,28 @@ func (b *rexBlockState) activeAgentID() (string, error) {
 	return "", nil
 }
 
+func (b *rexBlockState) clone() *rexBlockState {
+	copyState := new(rexBlockState{
+		process:    b.process,
+		processErr: b.processErr,
+		statuses:   maps.Clone(b.statuses),
+		statusErr:  b.statusErr,
+	})
+	if copyState.statuses == nil {
+		copyState.statuses = make(map[string]programStatus)
+	}
+	if b.process.LastExit != nil {
+		copyState.process.LastExit = new(*b.process.LastExit)
+	}
+	if b.process.Child != nil {
+		copyState.process.Child = new(*b.process.Child)
+	}
+	if b.process.Foreground != nil {
+		copyState.process.Foreground = new(*b.process.Foreground)
+	}
+	return copyState
+}
+
 func (b *rexBlockState) statusSlice() []programStatus {
 	records := slices.Collect(maps.Values(b.statuses))
 	slices.SortFunc(records, func(a, c programStatus) int {
@@ -175,6 +197,24 @@ func (s *rexSnapshot) activeAgents() (map[string]string, error) {
 
 func (s *rexSnapshot) agentState(_ context.Context, _ string) (string, bool) {
 	return "", false
+}
+
+func (s *rexSnapshot) clone() *rexSnapshot {
+	cloned := new(rexSnapshot{
+		sessionID: s.sessionID,
+		revision:  s.revision,
+		panes:     maps.Clone(s.panes),
+		blocks:    make(map[string]*rexBlockState, len(s.blocks)),
+	})
+	if cloned.panes == nil {
+		cloned.panes = make(map[string]worktreePanes)
+	}
+	for id, block := range s.blocks {
+		if block != nil {
+			cloned.blocks[id] = block.clone()
+		}
+	}
+	return cloned
 }
 
 func (s *rexSnapshot) process(_ context.Context, block string, out *terminalProcess) error {

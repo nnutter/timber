@@ -101,7 +101,7 @@ func initialRun(ctx context.Context, run batchRun, root, name string, members []
 
 func watch(ctx context.Context, run batchRun, label string, members []timber.WorktreeRef, agent string, limit int, dispatch waveDispatch, input io.Reader, output io.Writer) (batchRun, bool, error) {
 	if !terminal.IsInteractive(input) {
-		run = watchText(ctx, run, dispatch, limit)
+		run = watchText(ctx, run, label, dispatch, limit)
 		return run, false, nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -150,7 +150,10 @@ func watch(ctx context.Context, run batchRun, label string, members []timber.Wor
 	return screen.run, screen.detached, err
 }
 
-func watchText(ctx context.Context, run batchRun, dispatch waveDispatch, limit int) batchRun {
+func watchText(ctx context.Context, run batchRun, label string, dispatch waveDispatch, limit int) batchRun {
+	if !run.herdr.active() {
+		return watchTextRex(ctx, run, label, dispatch, limit)
+	}
 	for watchPending(run) {
 		run.jobs = run.refresh(ctx, run.jobs)
 		run = drainTextQueue(ctx, run, dispatch, limit)
@@ -165,6 +168,43 @@ func watchText(ctx context.Context, run batchRun, dispatch waveDispatch, limit i
 		case <-ctx.Done():
 			return run
 		case <-time.After(interval):
+		}
+	}
+	return run
+}
+
+func watchTextRex(ctx context.Context, run batchRun, label string, dispatch waveDispatch, limit int) batchRun {
+	if !watchPending(run) {
+		return run
+	}
+	watchCtx, cancel := context.WithCancel(ctx)
+	watcher := startRexWatcher(watchCtx, run, label)
+	defer func() {
+		cancel()
+		watcher.wait()
+	}()
+	var minSeq uint64
+	for watchPending(run) {
+		select {
+		case <-ctx.Done():
+			return run
+		case <-watcher.updates():
+		}
+		update := watcher.current()
+		if update.snapshot == nil {
+			continue
+		}
+		if update.syncSeq < minSeq {
+			continue
+		}
+		run.jobs = refreshJobs(ctx, update.snapshot, run.jobs)
+		before := len(run.jobs)
+		run = drainTextQueue(ctx, run, dispatch, limit)
+		if !watchPending(run) {
+			break
+		}
+		if len(run.jobs) > before {
+			minSeq = watcher.syncSession(run.session)
 		}
 	}
 	return run

@@ -129,13 +129,13 @@ func (t *commandTab) execute(ctx context.Context, command tabCommand) error {
 }
 
 func (t *commandTab) finish(command tabCommand, err error) {
+	if recordErr := recordResult(command.Result, err); recordErr != nil && !errors.Is(recordErr, os.ErrNotExist) {
+		_, _ = fmt.Fprintf(t.diagnostic, "record foreach command result: %v\n", recordErr)
+	}
 	if err != nil {
 		t.report(command.StatusID, "error", err.Error())
 	} else {
 		t.report(command.StatusID, "done", "")
-	}
-	if err := recordResult(command.Result, err); err != nil && !errors.Is(err, os.ErrNotExist) {
-		_, _ = fmt.Fprintf(t.diagnostic, "record foreach command result: %v\n", err)
 	}
 }
 
