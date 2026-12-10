@@ -856,6 +856,12 @@ func (runtime Runtime) StackInit(ctx context.Context, input io.Reader, output io
 	return stackInit(ctx, runtime, input, output, rawArgs, options, reporters)
 }
 
+// StackPrune removes merged managed worktrees from the active stack,
+// re-parenting and reregistering any remaining unmerged layers.
+func (runtime Runtime) StackPrune(ctx context.Context, input io.Reader, output io.Writer, raw string, options StackPruneOptions, reporters PruneReporters) error {
+	return stackPrune(ctx, runtime, input, output, raw, options, reporters)
+}
+
 // StackPush pushes the active stack's branches with gh stack push.
 func (runtime Runtime) StackPush(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options StackPushOptions) error {
 	return stackPush(ctx, runtime, stdin, stdout, stderr, options)
@@ -1939,14 +1945,15 @@ func (x Runtime) removeEmptySourceParents(path string) error {
 }
 
 func (runtime Runtime) removeResolvedWorktree(repository *Repository, worktree managedWorktree, force bool) (worktreeRemovalResult, error) {
-	name := worktree.Name
-	standardLayout, err := samePath(worktree.Path, runtime.managedWorktreePath(worktree.Repo, worktree.branchName()))
+	worktree, observedOn, err := refuseUnsafeRemoval(runtime, repository, worktree, worktree.Name, force)
 	if err != nil {
 		return worktreeRemovalResult{}, err
 	}
+	return runtime.removeVerifiedWorktree(repository, worktree, force, observedOn)
+}
 
-	var observedOn []string
-	worktree, observedOn, err = refuseUnsafeRemoval(runtime, repository, worktree, name, force)
+func (runtime Runtime) removeVerifiedWorktree(repository *Repository, worktree managedWorktree, force bool, observedOn []string) (worktreeRemovalResult, error) {
+	standardLayout, err := samePath(worktree.Path, runtime.managedWorktreePath(worktree.Repo, worktree.branchName()))
 	if err != nil {
 		return worktreeRemovalResult{}, err
 	}

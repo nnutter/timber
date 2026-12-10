@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -185,4 +186,100 @@ func TestStackRemoveRefusesUnmergedWithoutForceBeforeMutating(t *testing.T) {
 	assert.DirExists(t, part1Path)
 	assert.Equal(t, "part-1", strings.TrimSpace(runGitCommand(t, part2Path, "rev-parse", "--abbrev-ref", "part-2@{upstream}")))
 	assert.Equal(t, []string{"stack view --json"}, readFakeGhLog(t, logPath))
+}
+
+func TestStackRemoveAllowsMergedBranchWithoutGitContainment(t *testing.T) {
+	t.Parallel()
+
+	env := newTestRepository(t)
+	ghInit, _ := installFakeGh(t, "exit 0")
+	runtime := env.runtime
+	runtime.GhExecutable = ghInit
+
+	_, err := runtime.StackInit(t.Context(), &bytes.Buffer{}, io.Discard, []string{at(testRepoName, "part-1")}, StackInitOptions{}, testCreateReporters())
+	require.NoError(t, err)
+
+	part1Path := env.worktreePath("part-1")
+	commitFileInWorktree(t, part1Path, "p1.txt", "1\n", "squash-merged commit")
+	// Simulate a remote branch that was deleted and pruned after merge.
+	runGitCommand(t, part1Path, "config", "branch.part-1.remote", "origin")
+	runGitCommand(t, part1Path, "config", "branch.part-1.merge", "refs/heads/part-1")
+
+	ghPath, logPath := installFakeStackViewAndLogGh(t, StackView{
+		Trunk:         "main",
+		CurrentBranch: "part-1",
+		Branches: []StackViewBranch{
+			{Name: "part-1", IsCurrent: true, IsMerged: true},
+		},
+	})
+	runtime.CurrentDirectory = part1Path
+	runtime.GhExecutable = ghPath
+
+	result, err := runtime.StackRemove(t.Context(), strings.NewReader(""), "", false)
+	require.NoError(t, err)
+	assert.Equal(t, "part-1", result.Name)
+	assert.NoDirExists(t, part1Path)
+	assert.Equal(t, []string{
+		"stack view --json",
+		"stack unstack --local",
+	}, readFakeGhLog(t, logPath))
+}
+
+func TestStackRemoveRefusesMergedBranchWhenDirtyOrOpenTodo(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		mutate    func(t *testing.T, worktreePath string)
+		wantError string
+	}{
+		{
+			name: "dirty worktree",
+			mutate: func(t *testing.T, worktreePath string) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(filepath.Join(worktreePath, "dirty.txt"), []byte("dirty\n"), 0o644))
+			},
+			wantError: "not clean",
+		},
+		{
+			name: "unresolved todo",
+			mutate: func(t *testing.T, worktreePath string) {
+				t.Helper()
+				gitDir := strings.TrimSpace(runGitCommand(t, worktreePath, "rev-parse", "--absolute-git-dir"))
+				require.NoError(t, os.WriteFile(filepath.Join(gitDir, "TODO.md"), []byte("- [ ] finish cleanup\n"), 0o644))
+			},
+			wantError: "unresolved TODO",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newTestRepository(t)
+			ghInit, _ := installFakeGh(t, "exit 0")
+			runtime := env.runtime
+			runtime.GhExecutable = ghInit
+
+			_, err := runtime.StackInit(t.Context(), &bytes.Buffer{}, io.Discard, []string{at(testRepoName, "part-1")}, StackInitOptions{}, testCreateReporters())
+			require.NoError(t, err)
+
+			part1Path := env.worktreePath("part-1")
+			commitFileInWorktree(t, part1Path, "p1.txt", "1\n", "squash-merged commit")
+			tc.mutate(t, part1Path)
+
+			ghPath, logPath := installFakeStackViewAndLogGh(t, StackView{
+				Trunk:         "main",
+				CurrentBranch: "part-1",
+				Branches: []StackViewBranch{
+					{Name: "part-1", IsCurrent: true, IsMerged: true},
+				},
+			})
+			runtime.CurrentDirectory = part1Path
+			runtime.GhExecutable = ghPath
+
+			_, err = runtime.StackRemove(t.Context(), strings.NewReader(""), "", false)
+			require.ErrorContains(t, err, tc.wantError)
+			assert.DirExists(t, part1Path)
+			assert.Equal(t, []string{"stack view --json"}, readFakeGhLog(t, logPath))
+		})
+	}
 }

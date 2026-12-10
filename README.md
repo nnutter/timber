@@ -337,7 +337,7 @@ The generated function:
 - `t switch <Tab>` completes worktree names from every registered repository
 - Unique names complete without `@`
 - If a name exists in more than one repository, completion offers `<name>@<repo>` for each one (`artisinal@liaison`, `artisinal@persona`)
-- after a successful `t remove` or `t stack remove` of the worktree the shell is in, or after a successful `t repo import`, `cd`s to `$HOME`
+- after a successful `t remove`, `t stack remove`, or `t stack prune` of the worktree the shell is in, or after a successful `t repo import`, `cd`s to `$HOME`
 
 ```bash
 t repo add nnutter/timber
@@ -372,6 +372,7 @@ The nested command groups have these aliases as well:
 - `repo rename` → `repo mv`
 - `review approve` → `review confirm`
 - `review reset` → `review clear`
+- `stack prune` → `stack clean`
 - `stack remove` → `stack rm`
 
 Zsh completion expands an alias to the command it stands for: `t ls<tab>` becomes `t list` with a trailing space.
@@ -436,6 +437,7 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `stack init` | Initialize a `gh stack` from the current worktree or create/adopt stacked worktrees (`--base`) |
 | `stack add` | Create a stacked worktree on top of the current worktree and register it with `gh stack` |
 | `stack rebase` | Cascade `git rebase` across the worktrees of the active stack (`--upstack`, `--downstack`, `--no-trunk`, `--continue`, `--abort`) |
+| `stack prune` | Remove merged worktrees from the active stack, dissolving local tracking when all layers are merged or repairing remaining layers (`-f`/`--force`, `-n`/`--dry-run`) |
 | `stack remove` | Remove a worktree from the active stack, rebase and re-parent upper layers, and repair `gh stack` tracking (`-f`/`--force`) |
 | `stack push` | Push the active stack's branches with `gh stack push` (`--remote`, `--no-atomic`) |
 | `stack submit` | Publish the active stack as GitHub pull requests with `gh stack submit` (`--auto`, `--open`, `--draft`, `--remote`, `--no-atomic`) |

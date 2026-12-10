@@ -8,15 +8,19 @@ import (
 	"strings"
 )
 
-type stackRemovePlan struct {
+type stackContext struct {
 	runtime    Runtime
 	repository *Repository
 	barePath   string
 	target     managedWorktree
 	trunk      string
 	branches   []StackViewBranch
-	targetIdx  int
 	worktrees  map[string]managedWorktree
+}
+
+type stackRemovePlan struct {
+	stackContext
+	targetIdx int
 }
 
 func (plan stackRemovePlan) hasUpperLayer() bool {
@@ -49,7 +53,11 @@ func (plan stackRemovePlan) shouldRebaseUpperLayers() bool {
 	if !plan.hasUpperLayer() {
 		return false
 	}
-	return !plan.branches[plan.targetIdx].IsMerged
+	return !plan.targetIsMerged()
+}
+
+func (plan stackRemovePlan) targetIsMerged() bool {
+	return plan.branches[plan.targetIdx].IsMerged
 }
 
 func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw string, force bool) (RemoveResult, error) {
@@ -57,7 +65,8 @@ func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw stri
 	if err != nil {
 		return RemoveResult{}, err
 	}
-	if err := preflightStackRemove(plan, force); err != nil {
+	observedOn, err := preflightStackRemove(plan, force)
+	if err != nil {
 		return RemoveResult{}, err
 	}
 	if err := repairStackUpperLayers(plan); err != nil {
@@ -67,7 +76,7 @@ func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw stri
 		return RemoveResult{}, err
 	}
 
-	result, err := runtime.removeResolvedWorktree(plan.repository, plan.target, force)
+	result, err := runtime.removeVerifiedWorktree(plan.repository, plan.target, force, observedOn)
 	if err != nil {
 		return RemoveResult{}, err
 	}
@@ -77,62 +86,97 @@ func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw stri
 	return result.removeResult(), nil
 }
 
-func loadStackRemovePlan(ctx context.Context, runtime Runtime, input io.Reader, raw string) (stackRemovePlan, error) {
+func loadStackContext(ctx context.Context, runtime Runtime, input io.Reader, raw, fallbackCommand string) (stackContext, error) {
 	selection := repoSelection{runtime: runtime}
 	repo, repository, target, err := selection.resolveQualifiedWorktree(input, raw)
 	if err != nil {
-		return stackRemovePlan{}, err
+		return stackContext{}, err
 	}
 	view, inStack, err := probeStackView(ctx, runtime, target.Path)
 	if err != nil {
-		return stackRemovePlan{}, err
+		return stackContext{}, err
 	}
 	if !inStack {
-		return stackRemovePlan{}, fmt.Errorf("worktree %q is not part of a gh stack; use timber remove instead", target.Name)
-	}
-	targetBranch := target.branchName()
-	targetIdx := slices.IndexFunc(view.Branches, func(branch StackViewBranch) bool {
-		return branch.Name == targetBranch
-	})
-	if targetIdx < 0 {
-		return stackRemovePlan{}, fmt.Errorf("branch %q is not listed in the active gh stack", targetBranch)
+		return stackContext{}, fmt.Errorf("worktree %q is not part of a gh stack; use %s instead", target.Name, fallbackCommand)
 	}
 	trunk := view.Trunk
 	if trunk == "" {
 		trunk, err = stackTrunkBranch(repository, view.Branches[0].Name, "")
 		if err != nil {
-			return stackRemovePlan{}, err
+			return stackContext{}, err
 		}
 	}
 	worktrees, err := stackWorktreesByBranch(runtime, repository, repo.Name)
 	if err != nil {
-		return stackRemovePlan{}, err
+		return stackContext{}, err
 	}
-	return stackRemovePlan{
+	return stackContext{
 		runtime:    runtime,
 		repository: repository,
 		barePath:   repo.BarePath,
 		target:     target,
 		trunk:      trunk,
 		branches:   view.Branches,
-		targetIdx:  targetIdx,
 		worktrees:  worktrees,
 	}, nil
 }
 
-func preflightStackRemove(plan stackRemovePlan, force bool) error {
+func loadStackRemovePlan(ctx context.Context, runtime Runtime, input io.Reader, raw string) (stackRemovePlan, error) {
+	loaded, err := loadStackContext(ctx, runtime, input, raw, "timber remove")
+	if err != nil {
+		return stackRemovePlan{}, err
+	}
+	targetBranch := loaded.target.branchName()
+	targetIdx := slices.IndexFunc(loaded.branches, func(branch StackViewBranch) bool {
+		return branch.Name == targetBranch
+	})
+	if targetIdx < 0 {
+		return stackRemovePlan{}, fmt.Errorf("branch %q is not listed in the active gh stack", targetBranch)
+	}
+	return stackRemovePlan{
+		stackContext: loaded,
+		targetIdx:    targetIdx,
+	}, nil
+}
+
+func preflightStackRemove(plan stackRemovePlan, force bool) ([]string, error) {
+	var observedOn []string
 	if !force {
-		if err := plan.runtime.checkWorktreeTodoForRemoval(plan.target); err != nil {
-			return err
-		}
-		if _, _, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, force, plan.rebasedUpperBranchRefs()...); err != nil {
-			return err
+		var err error
+		observedOn, err = preflightStackTarget(plan)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if !plan.shouldRebaseUpperLayers() {
-		return nil
+		return observedOn, nil
 	}
-	return preflightCleanUpperWorktrees(plan)
+	return observedOn, preflightCleanUpperWorktrees(plan)
+}
+
+func preflightStackTarget(plan stackRemovePlan) ([]string, error) {
+	if plan.targetIsMerged() {
+		return nil, checkMergedWorktreeForRemoval(plan.runtime, plan.target)
+	}
+	if err := plan.runtime.checkWorktreeTodoForRemoval(plan.target); err != nil {
+		return nil, err
+	}
+	_, observedOn, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, false, plan.rebasedUpperBranchRefs()...)
+	return observedOn, err
+}
+
+func checkMergedWorktreeForRemoval(runtime Runtime, worktree managedWorktree) error {
+	if err := runtime.checkWorktreeTodoForRemoval(worktree); err != nil {
+		return err
+	}
+	clean, err := worktreeIsClean(runtime, worktree.Path)
+	if err != nil {
+		return err
+	}
+	if !clean {
+		return fmt.Errorf("worktree %q is not clean", worktree.Name)
+	}
+	return nil
 }
 
 func preflightCleanUpperWorktrees(plan stackRemovePlan) error {
@@ -223,27 +267,29 @@ func rebaseOneUpperLayer(runtime Runtime, repository *Repository, worktreePath, 
 
 func reregisterRemainingStack(ctx context.Context, plan stackRemovePlan) error {
 	remaining := make([]string, 0, len(plan.branches)-1)
-	var survivingPath string
 	for i, branch := range plan.branches {
 		if i == plan.targetIdx {
 			continue
 		}
 		remaining = append(remaining, branch.Name)
-		if survivingPath == "" {
-			if wt, ok := plan.worktrees[branch.Name]; ok {
-				survivingPath = wt.Path
-			}
-		}
 	}
+	return reregisterStackBranches(ctx, plan.runtime, plan.barePath, plan.trunk, remaining, plan.worktrees)
+}
+
+func reregisterStackBranches(ctx context.Context, runtime Runtime, barePath, trunk string, remaining []string, worktrees map[string]managedWorktree) error {
 	if len(remaining) == 0 {
 		return nil
 	}
-	if survivingPath == "" {
-		survivingPath = plan.barePath
+	survivingPath := barePath
+	for _, branchName := range remaining {
+		if wt, ok := worktrees[branchName]; ok {
+			survivingPath = wt.Path
+			break
+		}
 	}
 	initArgs := make([]string, 0, 3+len(remaining))
-	initArgs = append(initArgs, "init", "--base", plan.trunk)
+	initArgs = append(initArgs, "init", "--base", trunk)
 	initArgs = append(initArgs, remaining...)
-	_, err := runGhStack(ctx, plan.runtime, survivingPath, initArgs...)
+	_, err := runGhStack(ctx, runtime, survivingPath, initArgs...)
 	return err
 }
