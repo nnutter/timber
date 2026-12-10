@@ -49,7 +49,11 @@ func (plan stackRemovePlan) shouldRebaseUpperLayers() bool {
 	if !plan.hasUpperLayer() {
 		return false
 	}
-	return !plan.branches[plan.targetIdx].IsMerged
+	return !plan.targetIsMerged()
+}
+
+func (plan stackRemovePlan) targetIsMerged() bool {
+	return plan.branches[plan.targetIdx].IsMerged
 }
 
 func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw string, force bool) (RemoveResult, error) {
@@ -57,7 +61,8 @@ func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw stri
 	if err != nil {
 		return RemoveResult{}, err
 	}
-	if err := preflightStackRemove(plan, force); err != nil {
+	observedOn, err := preflightStackRemove(plan, force)
+	if err != nil {
 		return RemoveResult{}, err
 	}
 	if err := repairStackUpperLayers(plan); err != nil {
@@ -67,7 +72,7 @@ func stackRemove(ctx context.Context, runtime Runtime, input io.Reader, raw stri
 		return RemoveResult{}, err
 	}
 
-	result, err := runtime.removeResolvedWorktree(plan.repository, plan.target, force)
+	result, err := runtime.removeVerifiedWorktree(plan.repository, plan.target, force, observedOn)
 	if err != nil {
 		return RemoveResult{}, err
 	}
@@ -120,19 +125,37 @@ func loadStackRemovePlan(ctx context.Context, runtime Runtime, input io.Reader, 
 	}, nil
 }
 
-func preflightStackRemove(plan stackRemovePlan, force bool) error {
+func preflightStackRemove(plan stackRemovePlan, force bool) ([]string, error) {
+	var observedOn []string
 	if !force {
-		if err := plan.runtime.checkWorktreeTodoForRemoval(plan.target); err != nil {
-			return err
-		}
-		if _, _, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, force, plan.rebasedUpperBranchRefs()...); err != nil {
-			return err
+		var err error
+		observedOn, err = preflightStackTarget(plan)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if !plan.shouldRebaseUpperLayers() {
-		return nil
+		return observedOn, nil
 	}
-	return preflightCleanUpperWorktrees(plan)
+	return observedOn, preflightCleanUpperWorktrees(plan)
+}
+
+func preflightStackTarget(plan stackRemovePlan) ([]string, error) {
+	if err := plan.runtime.checkWorktreeTodoForRemoval(plan.target); err != nil {
+		return nil, err
+	}
+	if plan.targetIsMerged() {
+		clean, err := worktreeIsClean(plan.runtime, plan.target.Path)
+		if err != nil {
+			return nil, err
+		}
+		if !clean {
+			return nil, fmt.Errorf("worktree %q is not clean", plan.target.Name)
+		}
+		return nil, nil
+	}
+	_, observedOn, err := refuseUnsafeRemoval(plan.runtime, plan.repository, plan.target, plan.target.Name, false, plan.rebasedUpperBranchRefs()...)
+	return observedOn, err
 }
 
 func preflightCleanUpperWorktrees(plan stackRemovePlan) error {

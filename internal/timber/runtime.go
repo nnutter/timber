@@ -1939,14 +1939,15 @@ func (x Runtime) removeEmptySourceParents(path string) error {
 }
 
 func (runtime Runtime) removeResolvedWorktree(repository *Repository, worktree managedWorktree, force bool) (worktreeRemovalResult, error) {
-	name := worktree.Name
-	standardLayout, err := samePath(worktree.Path, runtime.managedWorktreePath(worktree.Repo, worktree.branchName()))
+	worktree, observedOn, err := refuseUnsafeRemoval(runtime, repository, worktree, worktree.Name, force)
 	if err != nil {
 		return worktreeRemovalResult{}, err
 	}
+	return runtime.removeVerifiedWorktree(repository, worktree, force, observedOn)
+}
 
-	var observedOn []string
-	worktree, observedOn, err = refuseUnsafeRemoval(runtime, repository, worktree, name, force)
+func (runtime Runtime) removeVerifiedWorktree(repository *Repository, worktree managedWorktree, force bool, observedOn []string) (worktreeRemovalResult, error) {
+	standardLayout, err := samePath(worktree.Path, runtime.managedWorktreePath(worktree.Repo, worktree.branchName()))
 	if err != nil {
 		return worktreeRemovalResult{}, err
 	}
