@@ -64,18 +64,23 @@ fi
 func TestFunctionalZshStackRemoveChangesToHomeWhenCurrentRemoved(t *testing.T) {
 	t.Parallel()
 
-	homeDir := resolvedTempDir(t)
-	removedDir := filepath.Join(resolvedTempDir(t), "removed-layer")
-	require.NoError(t, os.Mkdir(removedDir, 0o755))
+	for _, subcmd := range []string{"rm", "prune", "clean"} {
+		t.Run(subcmd, func(t *testing.T) {
+			t.Parallel()
+			homeDir := resolvedTempDir(t)
+			removedDir := filepath.Join(resolvedTempDir(t), "removed-layer")
+			require.NoError(t, os.Mkdir(removedDir, 0o755))
 
-	command := generatedZshCommand(t, `#!/bin/sh
+			command := generatedZshCommand(t, `#!/bin/sh
 [ "$1" = stack ] || exit 98
-[ "$2" = rm ] || exit 97
+[ "$2" = "$EXPECTED_SUBCMD" ] || exit 97
 rmdir "$REMOVED_DIR" || exit 96
-`, `source "$1"; cd "$REMOVED_DIR" || exit $?; t stack rm || exit $?; pwd -P`)
-	command.Env = shellTestEnvironment(command.Env, "HOME="+homeDir, "REMOVED_DIR="+removedDir)
+`, `source "$1"; cd "$REMOVED_DIR" || exit $?; t stack "$EXPECTED_SUBCMD" || exit $?; pwd -P`)
+			command.Env = shellTestEnvironment(command.Env, "HOME="+homeDir, "REMOVED_DIR="+removedDir, "EXPECTED_SUBCMD="+subcmd)
 
-	output, err := command.CombinedOutput()
-	require.NoError(t, err, string(output))
-	assert.Equal(t, homeDir, strings.TrimSpace(string(output)))
+			output, err := command.CombinedOutput()
+			require.NoError(t, err, string(output))
+			assert.Equal(t, homeDir, strings.TrimSpace(string(output)))
+		})
+	}
 }

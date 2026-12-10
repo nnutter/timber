@@ -595,7 +595,7 @@ func (x *zshCommandOptions) writeFunctionFile(target string, root *cobra.Command
             fi
             cd "$target_dir"
             ;;
-        ` + commandCasePattern(root, "stack", "remove") + `)
+        ` + commandCasePattern(root, "stack", "remove") + `|` + commandCasePattern(root, "stack", "prune") + `)
             local command_status
             command timber "$@"
             command_status=$?
