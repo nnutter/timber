@@ -212,3 +212,55 @@ exit 0
 		"stack init --base main part-1",
 	}, readFakeStackGhLog(t, logPath))
 }
+
+func TestStackPruneCommand(t *testing.T) {
+	t.Parallel()
+
+	env := newTestRepository(t)
+	ghInit, _ := installFakeStackGh(t, "exit 0")
+	env.runtime.GhExecutable = ghInit
+
+	initResult := env.runTimber(t, "stack", "init", at(testRepoName, "part-1"), "part-2")
+	require.NoError(t, initResult.err, initResult.stderr)
+
+	part1Path := env.worktreePath("part-1")
+	part2Path := env.worktreePath("part-2")
+	runGitCommand(t, part1Path, "config", "user.name", "Test User")
+	runGitCommand(t, part1Path, "config", "user.email", "test@example.com")
+	require.NoError(t, os.WriteFile(filepath.Join(part1Path, "p1.txt"), []byte("1\n"), 0o644))
+	runGitCommand(t, part1Path, "add", "p1.txt")
+	runGitCommand(t, part1Path, "commit", "-m", "squash-merged 1")
+	require.NoError(t, os.WriteFile(filepath.Join(part2Path, "p2.txt"), []byte("2\n"), 0o644))
+	runGitCommand(t, part2Path, "add", "p2.txt")
+	runGitCommand(t, part2Path, "commit", "-m", "squash-merged 2")
+
+	ghView, logPath := installFakeStackGh(t, `
+if [ "$1" = "stack" ] && [ "$2" = "view" ]; then
+  printf '%s\n' '{"trunk":"main","currentBranch":"part-2","branches":[{"name":"part-1","isMerged":true},{"name":"part-2","isCurrent":true,"isMerged":true}]}'
+  exit 0
+fi
+exit 0
+`)
+	env.runtime.CurrentDirectory = part2Path
+	env.runtime.GhExecutable = ghView
+
+	dryRunResult := env.runTimber(t, "stack", "prune", "--dry-run")
+	require.NoError(t, dryRunResult.err, dryRunResult.stderr)
+	assert.Contains(t, dryRunResult.stderr, "would prune part-1 ("+testRepoName+")")
+	assert.Contains(t, dryRunResult.stderr, "would prune part-2 ("+testRepoName+")")
+	assert.DirExists(t, part1Path)
+	assert.DirExists(t, part2Path)
+
+	pruneResult := env.runTimber(t, "stack", "clean")
+	require.NoError(t, pruneResult.err, pruneResult.stderr)
+	assert.Contains(t, pruneResult.stderr, "removed part-1")
+	assert.Contains(t, pruneResult.stderr, "removed part-2")
+	assert.Contains(t, pruneResult.stderr, "current directory was removed")
+	assert.NoDirExists(t, part1Path)
+	assert.NoDirExists(t, part2Path)
+	assert.Equal(t, []string{
+		"stack view --json",
+		"stack view --json",
+		"stack unstack --local",
+	}, readFakeStackGhLog(t, logPath))
+}

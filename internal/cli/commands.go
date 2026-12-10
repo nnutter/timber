@@ -38,6 +38,7 @@ import (
 	clistack "github.com/nnutter/timber/internal/cli/stack"
 	stackadd "github.com/nnutter/timber/internal/cli/stack/add"
 	stackinit "github.com/nnutter/timber/internal/cli/stack/init"
+	stackprune "github.com/nnutter/timber/internal/cli/stack/prune"
 	stackpush "github.com/nnutter/timber/internal/cli/stack/push"
 	stackrebase "github.com/nnutter/timber/internal/cli/stack/rebase"
 	stackremove "github.com/nnutter/timber/internal/cli/stack/remove"
@@ -61,6 +62,14 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		SetupWarning: reportSetupWarning,
 		Created: func(output io.Writer, path string) error {
 			return worktreeoutput.ReportCreated(output, renderStatus, path)
+		},
+	}
+	pruneReporters := timber.PruneReporters{
+		DryRun: func(output io.Writer, name, repo, path string) error {
+			return worktreeoutput.ReportPruneDryRun(output, renderStatus, name, repo, path)
+		},
+		Removal: func(output io.Writer, name, shortHash, path string, current bool) error {
+			return worktreeoutput.ReportRemoval(output, renderStatus, renderWarning, name, shortHash, path, current)
 		},
 	}
 	create := func(ctx context.Context, input io.Reader, output io.Writer, repoName, raw, explicitPath string, hasExplicitPath bool, upstream string) (string, error) {
@@ -131,14 +140,7 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 		}),
 		cliprune.New(cliprune.Dependencies{
 			Prune: func(input io.Reader, output io.Writer, repoArg string, prompt, dryRun bool) error {
-				return runtime.PruneWorktrees(input, output, repoArg, prompt, dryRun, huhWorktreePrompter{}, timber.PruneReporters{
-					DryRun: func(output io.Writer, name, repo, path string) error {
-						return worktreeoutput.ReportPruneDryRun(output, renderStatus, name, repo, path)
-					},
-					Removal: func(output io.Writer, name, shortHash, path string, current bool) error {
-						return worktreeoutput.ReportRemoval(output, renderStatus, renderWarning, name, shortHash, path, current)
-					},
-				})
+				return runtime.PruneWorktrees(input, output, repoArg, prompt, dryRun, huhWorktreePrompter{}, pruneReporters)
 			},
 			Complete: cliComplete.RepoQualifiers(runtime),
 		}),
@@ -213,6 +215,15 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 				},
 				ReportPath: runtime.ReportCreatedWorktreePath,
 				Complete:   cliComplete.CreateArgs(runtime),
+			}),
+			stackprune.New(stackprune.Dependencies{
+				Prune: func(ctx context.Context, input io.Reader, output io.Writer, raw string, options stackprune.Options) error {
+					return runtime.StackPrune(ctx, input, output, raw, timber.StackPruneOptions{
+						Force:  options.Force,
+						DryRun: options.DryRun,
+					}, pruneReporters)
+				},
+				Complete: cliComplete.QualifiedWorktreeNames(runtime),
 			}),
 			stackpush.New(stackpush.Dependencies{
 				Push: func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, options stackpush.Options) error {
