@@ -38,16 +38,23 @@ func (c *Command) runReview(ctx context.Context, options review.ReviewOptions, c
 	if flag, err := cmd.Flags().GetBool("json"); err == nil {
 		asJSON = flag
 	}
-	reader, err := review.DefaultSavedReader(c.Service.Repository.Environment)
-	if err != nil {
-		return err
-	}
-	runner := review.Reviewer{Service: c.Service, Reader: reader, Input: c.Input, Terminal: c.Terminal}
-	result, err := runner.Review(ctx, options)
+	result, err := Review(ctx, c.Service, c.Input, c.Terminal, options)
 	if err != nil {
 		return err
 	}
 	return display.Write(c.Output, asJSON, result, false)
+}
+
+// Review runs tuicr for the selected options and returns its result.
+// The commits command and the bare-review picker share this launch path
+// so locking, worktree preparation, resume, and recovery stay identical.
+func Review(ctx context.Context, svc review.Service, input io.Reader, terminal io.Writer, options review.ReviewOptions) (review.Result, error) {
+	reader, err := review.DefaultSavedReader(svc.Repository.Environment)
+	if err != nil {
+		return review.Result{}, err
+	}
+	runner := review.Reviewer{Service: svc, Reader: reader, Input: input, Terminal: terminal}
+	return runner.Review(ctx, options)
 }
 
 // New builds the commits sub-command. Callers install it onto the parent
