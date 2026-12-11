@@ -26,12 +26,13 @@ func New(directory, homeDirectory, skillContent string, loadModels func() (corec
 	command.Args = cobra.NoArgs
 	command.Flags().BoolVar(&installSkill, "install-skill", false, "Install the timber-review skill to ~/.agents/skills")
 	command.Flags().BoolVarP(&force, "force", "f", false, "Overwrite an existing installed skill")
+	pickerRunE := command.RunE
 	command.RunE = func(cmd *cobra.Command, _ []string) error {
 		if !installSkill {
 			if force {
 				return fmt.Errorf("--force requires --install-skill")
 			}
-			return cmd.Help()
+			return pickerRunE(cmd, nil)
 		}
 		if skillContent == "" {
 			return fmt.Errorf("timber-review skill content is not available")

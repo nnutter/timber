@@ -63,7 +63,9 @@ func (c *Command) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		entry, action, err := c.pickFunc()(ctx, c.Input, c.Output, result)
+		// The picker draws on the terminal (stderr) so stdout stays
+		// reserved for the printed review result between picker runs.
+		entry, action, err := c.pickFunc()(ctx, c.Input, c.Terminal, result)
 		if err != nil {
 			return err
 		}
