@@ -19,6 +19,7 @@ import (
 	"github.com/nnutter/timber/internal/cli/review/feedback"
 	"github.com/nnutter/timber/internal/cli/review/files"
 	"github.com/nnutter/timber/internal/cli/review/log"
+	"github.com/nnutter/timber/internal/cli/review/picker"
 	"github.com/nnutter/timber/internal/cli/review/reset"
 	"github.com/nnutter/timber/internal/cli/review/status"
 	"github.com/nnutter/timber/internal/display"
@@ -49,7 +50,9 @@ func (c *Command) build() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "review",
 		Short: "Review feature-branch commit stacks with tuicr",
-		Long:  "Timber review tracks review of exact commit stacks against the configured Git upstream.\nApproval never transfers to rewritten commits or added fixups.",
+		Long:  "Timber review tracks review of exact commit stacks against the configured Git upstream.\nApproval never transfers to rewritten commits or added fixups.\nRun without a subcommand in a terminal to pick a stack to review.",
+		Args:  cobra.NoArgs,
+		RunE:  c.runPicker,
 	}
 	root.PersistentPreRun = func(_ *cobra.Command, _ []string) {
 		if c.Debug {
@@ -69,6 +72,15 @@ func (c *Command) build() *cobra.Command {
 	reset.Install(root, c.Service, c.Output)
 	status.Install(root, c.Service, c.Output)
 	return root
+}
+
+// runPicker runs the bare-review picker loop. JSON mode needs a
+// subcommand because a picker cannot emit a structured result.
+func (c *Command) runPicker(cmd *cobra.Command, _ []string) error {
+	if c.JSON {
+		return errors.New("timber review --json needs a subcommand; use timber review status --json")
+	}
+	return picker.New(c.Service, c.Input, c.Output, c.Terminal).Run(cmd.Context())
 }
 
 // New builds the root command and installs every sub-command onto it.

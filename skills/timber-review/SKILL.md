@@ -59,6 +59,8 @@ Counts do not identify feedback targets or authorize approval.
 ## Distinguish commits and files output
 
 `timber review commits --json` reviews commit stacks and returns `"command":"commits"`.
+Bare `timber review` opens the interactive stack picker for the user instead.
+Do not run bare `timber review` as an agent: it needs a terminal and fails otherwise, and `timber review --json` without a subcommand is an error.
 Address its feedback with fixup commits inserted immediately after their target stacks.
 
 `timber review files [<path>] --json` returns `"command":"files"`.
