@@ -187,6 +187,12 @@ timber review commits
 timber review feedback --json
 ```
 
+Run `timber review` by itself in a terminal to open a stack picker over the same stacks as `timber review status`.
+The cursor starts on the first stack that still needs review.
+Press enter to review the selected stack with tuicr, `r` to reload status, or `q` to quit.
+After tuicr exits, Timber prints the review result and opens the picker again with refreshed status.
+`timber review --json` without a subcommand is an error; use `timber review status --json` for machine-readable status.
+
 A review covers the stack patch and the commit message that tuicr shows.
 A rebase keeps a review because neither changes.
 An `amend!` or `reword!` fixup, or applying one, changes the message and asks for a new review.
