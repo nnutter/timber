@@ -14,14 +14,14 @@ import (
 
 // New constructs the command that lists registered repositories.
 func New(query func(bool) ([]repo.Repo, error)) *cobra.Command {
-	var quiet, sortName bool
+	var quiet, sortName, asJSON bool
 	command := &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"ls"},
 		Short:   "List registered repositories",
 		Args:    cobra.NoArgs,
 		RunE: func(command *cobra.Command, args []string) error {
-			repos, err := query(!quiet || isFalse(sortName))
+			repos, err := query(needsDetails(quiet, sortName, asJSON))
 			if err != nil {
 				return err
 			}
@@ -32,6 +32,9 @@ func New(query func(bool) ([]repo.Repo, error)) *cobra.Command {
 					}
 					return cmp.Compare(left.Name, right.Name)
 				})
+			}
+			if asJSON {
+				return ReportJSON(command.OutOrStdout(), repos)
 			}
 			if quiet {
 				for _, repo := range repos {
@@ -51,5 +54,7 @@ func New(query func(bool) ([]repo.Repo, error)) *cobra.Command {
 	}
 	command.Flags().BoolVarP(&quiet, "quiet", "q", false, "Print repository names only")
 	command.Flags().BoolVar(&sortName, "sort-name", false, "Sort by repository name instead of origin alias")
+	command.Flags().BoolVar(&asJSON, "json", false, "Output repositories as JSON instead of a table")
+	command.MarkFlagsMutuallyExclusive("quiet", "json")
 	return command
 }
