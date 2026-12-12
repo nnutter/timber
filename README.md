@@ -425,7 +425,7 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | --- | --- |
 | `repo add` | Register a bare repository (GitHub `owner/repo` shorthand supported) |
 | `repo init` | Create a local repository with an empty initial commit (`-b`/`--initial-branch`, default `main`) |
-| `repo list` | List registered repositories with aliases and origin URLs |
+| `repo list` | List registered repositories with aliases and origin URLs (`--json` prints them as JSON) |
 | `repo import` | Convert an existing clone into a managed repository |
 | `repo fix` | Move bare repositories from the old data directory into the worktree root, repair worktree links, and set `push.default=current` |
 | `repo remove` | Unregister a bare repository once its worktrees are gone |

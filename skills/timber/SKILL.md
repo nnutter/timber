@@ -61,6 +61,7 @@ Replace example selectors with names returned by `timber repo list` and `timber 
 ```bash
 # Discover registrations and checkouts without a picker.
 timber repo list
+timber repo list --json
 timber list --json
 timber list @owner/repo --json
 
