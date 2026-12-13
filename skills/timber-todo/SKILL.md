@@ -46,4 +46,25 @@ Use top-level items for pull requests, nested items for their commits, and items
 - `- [x]` marks a completed item.
 - Keep one item per line; add new items by appending lines.
 - Mark each TODO item `- [x]` when you complete it.
-- Keep completed items in the list.
+- Keep completed items in the list until you prune them.
+
+## Prune completed items
+
+Remove completed items when the list gets long.
+Run `timber todo prune` with the same selectors as `timber todo`.
+
+```bash
+timber todo prune                            # repository list
+timber todo prune @timber                    # registered repository
+timber todo prune --worktree                 # current worktree
+timber todo prune feature/login@timber --worktree
+timber todo prune --both --dry-run           # preview both lists
+```
+
+- A completed item is removed with the lines nested under it: notes and completed children.
+- A completed item with an open item under it stays in the list and is reported.
+  Resolve the open child first, then prune again.
+- Blank lines between items stay in place.
+- `-n`/`--dry-run` lists the items that would be removed and writes nothing.
+- A missing TODO file is not created.
+- A worktree named `prune` needs a qualified selector, such as `timber todo prune@timber --worktree`.

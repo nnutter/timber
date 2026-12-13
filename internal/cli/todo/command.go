@@ -128,6 +128,7 @@ func New(deps Dependencies) *cobra.Command {
 	command.Flags().BoolVar(&options.both, "both", false, "Open the repository and worktree TODO lists together")
 	command.MarkFlagsMutuallyExclusive("path", "install-skill", "json", "both")
 	command.MarkFlagsMutuallyExclusive("worktree", "install-skill", "both")
+	command.AddCommand(newPruneCommand(deps))
 	return command
 }
 
@@ -191,22 +192,32 @@ func installTodoOnly(x *todoCommandOptions, command *cobra.Command, args []strin
 	return x.installTodoSkill(command)
 }
 
-func resolveTodoFiles(x *todoCommandOptions, command *cobra.Command, args []string) ([]string, error) {
-	requireWorktree := x.worktree || !isFalse(x.both)
-	worktreeDir, err := x.deps.ResolveGitDir(command.InOrStdin(), args, requireWorktree)
+// resolveTodoDirs returns the Git directories that the selection covers, in
+// report order, without creating or reading any TODO file.
+func resolveTodoDirs(deps Dependencies, input io.Reader, args []string, worktree, both bool) ([]string, error) {
+	requireWorktree := worktree || !isFalse(both)
+	worktreeDir, err := deps.ResolveGitDir(input, args, requireWorktree)
 	if err != nil {
 		return nil, err
 	}
 	dirs := []string{worktreeDir}
-	if !x.worktree {
-		repoDir, err := x.deps.ResolveRepoGitDir(worktreeDir)
+	if !worktree {
+		repoDir, err := deps.ResolveRepoGitDir(worktreeDir)
 		if err != nil {
 			return nil, err
 		}
 		dirs[0] = repoDir
-		if x.both && differentGitDirs(repoDir, worktreeDir) {
+		if both && differentGitDirs(repoDir, worktreeDir) {
 			dirs = append(dirs, worktreeDir)
 		}
+	}
+	return dirs, nil
+}
+
+func resolveTodoFiles(x *todoCommandOptions, command *cobra.Command, args []string) ([]string, error) {
+	dirs, err := resolveTodoDirs(x.deps, command.InOrStdin(), args, x.worktree, x.both)
+	if err != nil {
+		return nil, err
 	}
 	prompt := todoTemplatePrompt{
 		reader:      bufio.NewReader(command.InOrStdin()),
@@ -237,14 +248,24 @@ func isInteractiveTodoEdit(x *todoCommandOptions, input io.Reader) bool {
 func differentGitDirs(left, right string) bool { return left != right }
 
 func ensureTodoFile(gitDir string, prompt todoTemplatePrompt) (string, error) {
-	todoPath := tododata.Path(gitDir)
-	if err := migrateRepoTodo(tododata.LegacyRepoPath(gitDir), todoPath); err != nil {
+	path, err := migratedTodoPath(gitDir)
+	if err != nil {
 		return "", fmt.Errorf("migrate repository TODO file: %w", err)
 	}
-	if err := initializeTodoFile(todoPath, prompt); err != nil {
+	if err := initializeTodoFile(path, prompt); err != nil {
 		return "", fmt.Errorf("initialize TODO file: %w", err)
 	}
-	return todoPath, nil
+	return path, nil
+}
+
+// migratedTodoPath returns the TODO list path for a Git directory after
+// moving any legacy repository list into it, without creating a new list.
+func migratedTodoPath(gitDir string) (string, error) {
+	path := tododata.Path(gitDir)
+	if err := migrateRepoTodo(tododata.LegacyRepoPath(gitDir), path); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // migrateRepoTodo preserves notes from both scopes when the main worktree

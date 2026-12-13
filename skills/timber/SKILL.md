@@ -88,6 +88,8 @@ timber todo feature/login@owner/repo --worktree --json
 timber todo @owner/repo --path
 timber todo feature/login@owner/repo --path
 timber todo --json
+# Remove completed items; an item with an open child stays and is reported.
+timber todo prune --worktree --dry-run
 
 # Open a GitHub pull request for a branch (pushes first if fast-forwardable; title is required).
 timber pr create feature/login@owner/repo --title "Add login" --body "Adds login."
