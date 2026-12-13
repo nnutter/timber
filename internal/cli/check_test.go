@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -53,8 +54,7 @@ func TestCheckAllowsUnfinishedSubjectsWithoutCI(t *testing.T) {
 	runGitCommand(t, repository, "branch", "base")
 	runGitCommand(t, repository, "branch", "--set-upstream-to", "base")
 
-	const changeID = "Change-Id: I0000000000000000000000000000000000000000"
-	for _, subject := range []string{
+	for i, subject := range []string{
 		"fixup! Base commit",
 		"amend! Base commit",
 		"reword! Base commit",
@@ -62,7 +62,7 @@ func TestCheckAllowsUnfinishedSubjectsWithoutCI(t *testing.T) {
 		"WIP: work in progress",
 		"TODO finish this.",
 	} {
-		runGitCommand(t, repository, "commit", "--allow-empty", "-m", subject, "-m", changeID)
+		runGitCommand(t, repository, "commit", "--allow-empty", "-m", subject, "-m", fmt.Sprintf("Change-Id: I%040d", i+1))
 	}
 
 	result := runTimberFromWithRuntime(t, runtime, repository, "check")
