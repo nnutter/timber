@@ -2,6 +2,7 @@
 package check
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -30,21 +31,29 @@ func New(dir string) *cobra.Command {
 			if len(args) != 0 {
 				revision = args[0]
 			}
-			const format = "--format=%h%x00%s%x00%b%x00%(trailers:key=Change-Id,valueonly)%x00%(trailers)"
-			git := process.Command(cmd.Context(), "git", "log", "--reverse", "-z", format, "--end-of-options", revision, "--")
-			git.Dir = dir
-			output, err := git.Output()
+			messages, err := readMessages(cmd.Context(), dir, revision)
 			if err != nil {
-				if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-					return fmt.Errorf("read Git range %q: %s", revision, strings.TrimSpace(string(exit.Stderr)))
-				}
-				return fmt.Errorf("read Git range %q: %w", revision, err)
+				return err
 			}
-			return checkHistory(string(output), ci)
+			return checkHistory(messages, ci)
 		},
 	}
 	command.Flags().BoolVar(&ci, "ci", false, "Reject unfinished commit subjects")
 	return command
+}
+
+func readMessages(ctx context.Context, dir, revision string) (string, error) {
+	const format = "--format=%h%x00%s%x00%b%x00%(trailers:key=Change-Id,valueonly)%x00%(trailers)"
+	git := process.Command(ctx, "git", "log", "--reverse", "-z", format, "--end-of-options", revision, "--")
+	git.Dir = dir
+	output, err := git.Output()
+	if err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			return "", fmt.Errorf("read Git range %q: %s", revision, strings.TrimSpace(string(exit.Stderr)))
+		}
+		return "", fmt.Errorf("read Git range %q: %w", revision, err)
+	}
+	return string(output), nil
 }
 
 func checkHistory(output string, ci bool) error {
