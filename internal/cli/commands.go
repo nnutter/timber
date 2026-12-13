@@ -29,6 +29,7 @@ import (
 	clirepo "github.com/nnutter/timber/internal/cli/repo"
 	repoadd "github.com/nnutter/timber/internal/cli/repo/add"
 	repofix "github.com/nnutter/timber/internal/cli/repo/fix"
+	repogrep "github.com/nnutter/timber/internal/cli/repo/grep"
 	repoimport "github.com/nnutter/timber/internal/cli/repo/import"
 	repoinit "github.com/nnutter/timber/internal/cli/repo/init"
 	repolist "github.com/nnutter/timber/internal/cli/repo/list"
@@ -181,6 +182,11 @@ func Commands(runtime timber.Runtime) []*cobra.Command {
 			repofix.New(repofix.Dependencies{
 				Fix:          runtime.FixRepos,
 				RenderStatus: renderStatus,
+			}),
+			repogrep.New(repogrep.Dependencies{
+				Grep:          runtime.GrepRepos,
+				CompleteRepos: completeRepoFlag,
+				RenderWarning: renderWarning,
 			}),
 			repoinit.New(repoinit.Dependencies{
 				Init:             runtime.InitRepo,
