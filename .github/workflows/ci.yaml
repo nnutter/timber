@@ -37,7 +37,7 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Install timber
         run: go install .
-      - name: Check the commit messages
+      - name: Check the commit messages and fixup order
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

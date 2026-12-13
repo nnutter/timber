@@ -2,6 +2,7 @@
 package check
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -11,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+
+	"github.com/nnutter/commitstack"
 
 	"github.com/nnutter/timber/internal/process"
 )
@@ -22,29 +25,65 @@ func New(dir string) *cobra.Command {
 	var ci bool
 	command := &cobra.Command{
 		Use:   "check [revision-range]",
-		Short: "Check commit messages in a Git history range",
-		Long:  "Check commit messages in a Git history range. The default range is @{upstream}..HEAD.",
-		Args:  cobra.MaximumNArgs(1),
+		Short: "Check commit messages and fixup order in a Git history range",
+		Long: "Check commit messages and fixup order in a Git history range. The range must be " +
+			"<base>..<head> with the base an ancestor of the head. The default range is @{upstream}..HEAD." +
+			" Each fixup must directly follow the stack of the commit it names.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			revision := "@{upstream}..HEAD"
 			if len(args) != 0 {
 				revision = args[0]
 			}
-			const format = "--format=%h%x00%s%x00%b%x00%(trailers:key=Change-Id,valueonly)%x00%(trailers)"
-			git := process.Command(cmd.Context(), "git", "log", "--reverse", "-z", format, "--end-of-options", revision, "--")
-			git.Dir = dir
-			output, err := git.Output()
+			messages, err := readMessages(cmd.Context(), dir, revision)
 			if err != nil {
-				if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-					return fmt.Errorf("read Git range %q: %s", revision, strings.TrimSpace(string(exit.Stderr)))
-				}
-				return fmt.Errorf("read Git range %q: %w", revision, err)
+				return err
 			}
-			return checkHistory(string(output), ci)
+			return errors.Join(checkHistory(messages, ci), checkOrder(cmd.Context(), dir, revision))
 		},
 	}
 	command.Flags().BoolVar(&ci, "ci", false, "Reject unfinished commit subjects")
 	return command
+}
+
+func readMessages(ctx context.Context, dir, revision string) (string, error) {
+	const format = "--format=%h%x00%s%x00%b%x00%(trailers:key=Change-Id,valueonly)%x00%(trailers)"
+	git := process.Command(ctx, "git", "log", "--reverse", "-z", format, "--end-of-options", revision, "--")
+	git.Dir = dir
+	output, err := git.Output()
+	if err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			return "", fmt.Errorf("read Git range %q: %s", revision, strings.TrimSpace(string(exit.Stderr)))
+		}
+		return "", fmt.Errorf("read Git range %q: %w", revision, err)
+	}
+	return string(output), nil
+}
+
+// checkOrder reports fixups that cannot attach to their target because the
+// target is not the newest stack.
+func checkOrder(ctx context.Context, dir, revision string) error {
+	view, err := commitstack.New(dir, nil).SnapshotRange(ctx, revision)
+	if err != nil {
+		return fmt.Errorf("read commit stacks in %q: %w", revision, err)
+	}
+	var failures []error
+	for _, orphan := range view.Orphans {
+		if orphan.Reason != commitstack.OrphanTargetOutOfOrder {
+			continue
+		}
+		failures = append(failures, fmt.Errorf("%s %q: out-of-order fixup for %q", shortSHA(orphan.Commit), orphan.Subject, orphan.Specifier))
+	}
+	return errors.Join(failures...)
+}
+
+// shortSHA abbreviates a commit hash the way git prints it by default.
+func shortSHA(commit string) string {
+	const abbreviation = 7
+	if len(commit) < abbreviation {
+		return commit
+	}
+	return commit[:abbreviation]
 }
 
 func checkHistory(output string, ci bool) error {

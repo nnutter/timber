@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -44,6 +45,73 @@ func TestCheckReportsInvalidCommitsInTheSelectedRange(t *testing.T) {
 	}
 }
 
+func TestCheckReportsOutOfOrderFixups(t *testing.T) {
+	t.Parallel()
+	runtime := testRuntime(t)
+	repository := resolvedTempDir(t)
+	runGitCommand(t, repository, "init", "-b", "main")
+	changes := 0
+	commit := func(subject string) {
+		changes++
+		runGitCommand(t, repository, "commit", "--allow-empty", "-m", subject, "-m", fmt.Sprintf("Change-Id: I%040d", changes))
+	}
+	commit("Add the base")
+	runGitCommand(t, repository, "branch", "base")
+	commit("Add the login form")
+	commit("fixup! Add the login form")
+	commit("Add the logout form")
+
+	result := runTimberFromWithRuntime(t, runtime, repository, "check", "base..HEAD")
+	require.NoError(t, result.err, result.stderr)
+
+	commit("fixup! Add the login form")
+	result = runTimberFromWithRuntime(t, runtime, repository, "check", "base..HEAD")
+	require.Error(t, result.err)
+	message := result.err.Error()
+	assert.Contains(t, message, "out-of-order fixup")
+	assert.Contains(t, message, `"fixup! Add the login form"`)
+	assert.Contains(t, message, `"Add the login form"`)
+}
+
+func TestCheckReportsOutOfOrderFixupsOnADetachedHEAD(t *testing.T) {
+	t.Parallel()
+	runtime := testRuntime(t)
+	repository := resolvedTempDir(t)
+	runGitCommand(t, repository, "init", "-b", "main")
+	changes := 0
+	commit := func(subject string) {
+		changes++
+		runGitCommand(t, repository, "commit", "--allow-empty", "-m", subject, "-m", fmt.Sprintf("Change-Id: I%040d", changes))
+	}
+	commit("Add the base")
+	runGitCommand(t, repository, "branch", "base")
+	commit("Add the login form")
+	commit("Add the logout form")
+	commit("fixup! Add the login form")
+	runGitCommand(t, repository, "checkout", "--detach")
+
+	result := runTimberFromWithRuntime(t, runtime, repository, "check", "base..HEAD")
+	require.Error(t, result.err)
+	assert.Contains(t, result.err.Error(), "out-of-order fixup")
+}
+
+func TestCheckIgnoresFixupsForCommitsOutsideTheRange(t *testing.T) {
+	t.Parallel()
+	runtime := testRuntime(t)
+	repository := resolvedTempDir(t)
+	runGitCommand(t, repository, "init", "-b", "main")
+	const first = "Change-Id: I0000000000000000000000000000000000000001"
+	const second = "Change-Id: I0000000000000000000000000000000000000002"
+	const third = "Change-Id: I0000000000000000000000000000000000000003"
+	runGitCommand(t, repository, "commit", "--allow-empty", "-m", "Add the base", "-m", first)
+	runGitCommand(t, repository, "commit", "--allow-empty", "-m", "Add the login form", "-m", second)
+	runGitCommand(t, repository, "branch", "base")
+	runGitCommand(t, repository, "commit", "--allow-empty", "-m", "fixup! Add the login form", "-m", third)
+
+	result := runTimberFromWithRuntime(t, runtime, repository, "check", "base..HEAD")
+	require.NoError(t, result.err, result.stderr)
+}
+
 func TestCheckAllowsUnfinishedSubjectsWithoutCI(t *testing.T) {
 	t.Parallel()
 	runtime := testRuntime(t)
@@ -53,8 +121,7 @@ func TestCheckAllowsUnfinishedSubjectsWithoutCI(t *testing.T) {
 	runGitCommand(t, repository, "branch", "base")
 	runGitCommand(t, repository, "branch", "--set-upstream-to", "base")
 
-	const changeID = "Change-Id: I0000000000000000000000000000000000000000"
-	for _, subject := range []string{
+	for i, subject := range []string{
 		"fixup! Base commit",
 		"amend! Base commit",
 		"reword! Base commit",
@@ -62,7 +129,7 @@ func TestCheckAllowsUnfinishedSubjectsWithoutCI(t *testing.T) {
 		"WIP: work in progress",
 		"TODO finish this.",
 	} {
-		runGitCommand(t, repository, "commit", "--allow-empty", "-m", subject, "-m", changeID)
+		runGitCommand(t, repository, "commit", "--allow-empty", "-m", subject, "-m", fmt.Sprintf("Change-Id: I%040d", i+1))
 	}
 
 	result := runTimberFromWithRuntime(t, runtime, repository, "check")
