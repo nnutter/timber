@@ -26,6 +26,11 @@ func isTrue(v bool) bool {
 	return v
 }
 
+// isFalse reports whether v is false.
+func isFalse(v bool) bool {
+	return !v
+}
+
 // isNilFunc reports whether f is a nil function value.
 func isNilFunc(f any) bool {
 	value := reflect.ValueOf(f)

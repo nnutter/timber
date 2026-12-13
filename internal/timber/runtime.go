@@ -330,6 +330,37 @@ func (runtime Runtime) GitDirForDirectory(directory string) (string, error) {
 	return filepath.Clean(gitDirResult.stdout), nil
 }
 
+// GrepRepos searches the fetched origin/HEAD tree of registered repositories
+// with git grep. It searches every repository unless options.Repos names some.
+// Matches are reported as they arrive.
+//
+// A repository without origin/HEAD is skipped with a warning when every
+// repository is searched, and is an error when it was named explicitly.
+// Without a match the command succeeds: no matches is not a failure.
+func (x Runtime) GrepRepos(ctx context.Context, options RepoGrepOptions, reporters RepoGrepReporters) error {
+	if len(options.Patterns) == 0 {
+		return errors.New("grep requires a pattern")
+	}
+	if isNilFunc(reporters.Match) {
+		return errors.New("grep requires a match reporter")
+	}
+	if isNilFunc(reporters.Warning) {
+		return errors.New("grep requires a warning reporter")
+	}
+
+	repos, err := x.reposForGrep(options.Repos)
+	if err != nil {
+		return err
+	}
+	explicit := len(options.Repos) > 0
+	for _, repo := range repos {
+		if err := x.grepRepository(ctx, repo, options, explicit, reporters); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ImportRepo converts an existing clone into a managed Timber repository.
 // Both reporter callbacks are required.
 func (runtime Runtime) ImportRepo(source, name string, reporter ImportReporter) error {
@@ -1505,6 +1536,53 @@ func (x Runtime) githubToken() (string, error) {
 	return "", fmt.Errorf("no GitHub token for %s; set GH_TOKEN or run: gh auth login", githubHost)
 }
 
+// grepRepository fetches the repository when requested and searches its
+// origin/HEAD tree.
+func (x Runtime) grepRepository(ctx context.Context, repo registeredRepo, options RepoGrepOptions, explicit bool, reporters RepoGrepReporters) error {
+	repository, err := openBareRepository(x, repo.BarePath)
+	if err != nil {
+		return err
+	}
+	if options.Fetch {
+		if err := fetchGrepOrigin(repository); err != nil {
+			return skipGrepRepository(explicit, fmt.Errorf("repository %q: %w", repo.Name, err), reporters.Warning)
+		}
+	}
+
+	available, err := repositoryHasOriginHead(repository)
+	if err != nil {
+		return err
+	}
+	if !available {
+		return skipGrepRepository(explicit, fmt.Errorf("repository %q has no origin/HEAD", repo.Name), reporters.Warning)
+	}
+
+	return x.grepRepositoryContent(ctx, repository, repo.Name, options, reporters.Match)
+}
+
+// grepRepositoryContent streams one git grep command and reports each record.
+func (x Runtime) grepRepositoryContent(ctx context.Context, repository *Repository, repoName string, options RepoGrepOptions, report func(RepoGrepMatch) error) error {
+	command := x.command(ctx, "git", repoGrepArgs(repository, options)...)
+	command.Dir = repository.GitDir
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	writer := newRepoGrepWriter(repoName, options, report)
+	command.Stdout = writer
+
+	runErr := command.Run()
+	if writer.err != nil {
+		return writer.err
+	}
+	if runErr != nil {
+		if exitError, ok := errors.AsType[*exec.ExitError](runErr); ok && isSame(exitError.ExitCode(), 1) {
+			// git grep uses exit 1 when nothing matched.
+			return nil
+		}
+		return fmt.Errorf("grep repository %q: %w: %s", repoName, runErr, strings.TrimSpace(stderr.String()))
+	}
+	return writer.finish()
+}
+
 func (x Runtime) inferUniqueRepoForWorktree(worktreeName string) (string, error) {
 	repos, err := x.listRegisteredRepos()
 	if err != nil {
@@ -2023,6 +2101,36 @@ func (x Runtime) reportRenamedCurrentPath(path string) error {
 		return fmt.Errorf("write renamed worktree path file: %w", err)
 	}
 	return nil
+}
+
+// reposForGrep returns the named repositories in the given order, or every
+// registered repository in name order.
+func (x Runtime) reposForGrep(names []string) ([]registeredRepo, error) {
+	if len(names) == 0 {
+		repos, err := x.listRegisteredRepos()
+		if err != nil {
+			return nil, err
+		}
+		if len(repos) == 0 {
+			return nil, errors.New("no registered repositories; run timber repo add first")
+		}
+		return repos, nil
+	}
+
+	repos := make([]registeredRepo, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if _, duplicate := seen[name]; duplicate {
+			continue
+		}
+		seen[name] = struct{}{}
+		repo, err := x.registeredRepoByName(name)
+		if err != nil {
+			return nil, err
+		}
+		repos = append(repos, repo)
+	}
+	return repos, nil
 }
 
 // resolveBumpRepository accepts a repository selector or a worktree selector.
