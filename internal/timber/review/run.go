@@ -124,7 +124,7 @@ func (r Reviewer) boundedPlan(ctx context.Context, options ReviewOptions, visite
 
 // bounds includes the complete stacks containing either endpoint.
 func (r Reviewer) bounds(ctx context.Context, view Snapshot, first, last string) ([]Stack, error) {
-	return r.Service.Repository.commitStack().Bounds(ctx, commitstack.Snapshot(view), first, last)
+	return r.Service.Repository.commitStack().Bounds(ctx, view.Snapshot, first, last)
 }
 
 // discardUnusable removes the reviews of stack versions that a current review
@@ -571,5 +571,5 @@ func rangeApproved(stacks []Stack, state State) bool {
 }
 
 func selectStack(ctx context.Context, repo Repository, view Snapshot, selector string) (Stack, error) {
-	return repo.commitStack().SelectStack(ctx, commitstack.Snapshot(view), selector)
+	return repo.commitStack().SelectStack(ctx, view.Snapshot, selector)
 }
