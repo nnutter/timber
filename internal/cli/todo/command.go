@@ -191,22 +191,32 @@ func installTodoOnly(x *todoCommandOptions, command *cobra.Command, args []strin
 	return x.installTodoSkill(command)
 }
 
-func resolveTodoFiles(x *todoCommandOptions, command *cobra.Command, args []string) ([]string, error) {
-	requireWorktree := x.worktree || !isFalse(x.both)
-	worktreeDir, err := x.deps.ResolveGitDir(command.InOrStdin(), args, requireWorktree)
+// resolveTodoDirs returns the Git directories that the selection covers, in
+// report order, without creating or reading any TODO file.
+func resolveTodoDirs(deps Dependencies, input io.Reader, args []string, worktree, both bool) ([]string, error) {
+	requireWorktree := worktree || !isFalse(both)
+	worktreeDir, err := deps.ResolveGitDir(input, args, requireWorktree)
 	if err != nil {
 		return nil, err
 	}
 	dirs := []string{worktreeDir}
-	if !x.worktree {
-		repoDir, err := x.deps.ResolveRepoGitDir(worktreeDir)
+	if !worktree {
+		repoDir, err := deps.ResolveRepoGitDir(worktreeDir)
 		if err != nil {
 			return nil, err
 		}
 		dirs[0] = repoDir
-		if x.both && differentGitDirs(repoDir, worktreeDir) {
+		if both && differentGitDirs(repoDir, worktreeDir) {
 			dirs = append(dirs, worktreeDir)
 		}
+	}
+	return dirs, nil
+}
+
+func resolveTodoFiles(x *todoCommandOptions, command *cobra.Command, args []string) ([]string, error) {
+	dirs, err := resolveTodoDirs(x.deps, command.InOrStdin(), args, x.worktree, x.both)
+	if err != nil {
+		return nil, err
 	}
 	prompt := todoTemplatePrompt{
 		reader:      bufio.NewReader(command.InOrStdin()),
