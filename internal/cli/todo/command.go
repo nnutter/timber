@@ -128,6 +128,7 @@ func New(deps Dependencies) *cobra.Command {
 	command.Flags().BoolVar(&options.both, "both", false, "Open the repository and worktree TODO lists together")
 	command.MarkFlagsMutuallyExclusive("path", "install-skill", "json", "both")
 	command.MarkFlagsMutuallyExclusive("worktree", "install-skill", "both")
+	command.AddCommand(newPruneCommand(deps))
 	return command
 }
 
