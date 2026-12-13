@@ -426,6 +426,7 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `repo add` | Register a bare repository (GitHub `owner/repo` shorthand supported) |
 | `repo init` | Create a local repository with an empty initial commit (`-b`/`--initial-branch`, default `main`) |
 | `repo list` | List registered repositories with aliases and origin URLs (`--json` prints them as JSON) |
+| `repo grep` | Search content at `origin/HEAD` across repositories, with `git grep` flags and pathspecs (`--repo`, `--fetch`) |
 | `repo import` | Convert an existing clone into a managed repository |
 | `repo fix` | Move bare repositories from the old data directory into the worktree root, repair worktree links, and set `push.default=current` |
 | `repo remove` | Unregister a bare repository once its worktrees are gone |
@@ -503,6 +504,25 @@ All worktrees start enabled, and each submission goes to the worktrees enabled a
 Press `q` in Normal mode or in the worktree list to close the dashboard.
 Ctrl+C interrupts running jobs.
 Press `t` in the worktree list to send SIGTERM to jobs that Timber launched directly.
+
+### Search repositories
+
+`repo grep` searches the fetched `origin/HEAD` of every registered repository, or of the repositories named by repeatable `--repo` flags.
+Patterns, pathspecs, and common `git grep` flags apply; each result is prefixed with the repository name.
+
+```bash
+timber repo grep 'func main'
+timber repo grep -n 'TODO' --repo timber -- '*.go'
+timber repo grep -i -e 'session' -e 'cookie' -- 'internal/*.go'
+timber repo grep 'TODO' --fetch
+```
+
+Each match is `repo:path:text`, or `repo:path:line:text` with `-n`.
+`-l` prints `repo:path` for each file with a match.
+`--which` prints the name of each repository with a match, once.
+`--fetch` updates `origin/HEAD` first; without it, the stored refs are searched.
+A repository without `origin/HEAD` is skipped with a warning when every repository is searched, and fails when named with `--repo`.
+No matches exits successfully.
 
 ## Typical Flow
 

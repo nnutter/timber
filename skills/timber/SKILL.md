@@ -13,6 +13,7 @@ For detailed checklist editing, use the separate `timber-todo` skill.
 
 - Create an isolated checkout for a task or locate an existing worktree.
 - Inspect worktree status and TODO progress across registered repositories.
+- Search the fetched `origin/HEAD` of registered repositories for file content.
 - Clean up a specific finished worktree after confirming what will be removed.
 - Open a pull request for a worktree branch when the user asks for one.
 - Bump the newest semantic version tag of a repository, and create a draft GitHub release for it, when the user asks for a release tag.
@@ -64,6 +65,12 @@ timber repo list
 timber repo list --json
 timber list --json
 timber list @owner/repo --json
+
+# Search the fetched origin/HEAD of every repository or the named ones.
+timber repo grep -n 'pattern'
+timber repo grep -n 'pattern' --repo owner/repo -- '*.go'
+# Refresh origin/HEAD first when the search must see new commits.
+timber repo grep 'pattern' --fetch
 
 # Only if registration is needed and authorized:
 timber repo add owner/repo
@@ -181,6 +188,11 @@ timber move feature/login@owner/repo ../login
   Tags belong to the repository, so several worktrees see the same tag.
   The highest tag can be on another branch, so check the refs first when the answer matters.
   `--pattern` limits candidates; a pattern that matches no tag is an error.
+- `repo grep` searches the stored `origin/HEAD` of each repository; it fetches only with `--fetch`.
+  Pathspecs are `git grep` pathspecs, and binary files are skipped.
+  A named repository without `origin/HEAD` is an error; when it searches all repositories, it warns and skips that one.
+  `--which` prints only the names of repositories with matches, once each.
+  No matches exits 0.
 - A failed create can leave a worktree behind (for example after optional setup fails).
   Re-list before retrying; do not force-remove it automatically.
 
