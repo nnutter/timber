@@ -19,7 +19,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/google/go-github/v91 v91.0.0
 	github.com/hinshun/vt10x v0.0.0-20220301184237-5011da428d02
-	github.com/nnutter/commitstack v0.0.3
+	github.com/nnutter/commitstack v0.3.0
 	github.com/nnutter/gittest v0.0.5
 	github.com/openai/openai-go/v3 v3.82.0
 	github.com/samber/lo v1.53.0

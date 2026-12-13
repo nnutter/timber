@@ -190,9 +190,9 @@ func (r FileReviewer) readReview(path, diffSource, selector string) (*SavedRevie
 func (r FileReviewer) reviewBranchDiff(ctx context.Context, repo, selector string, lock *os.File) (FilesResult, error) {
 	result := FilesResult{Version: 1, Command: "files", Repo: repo}
 	repository := r.Service.Repository
-	view, _, err := repository.commitStack().BranchView(ctx)
+	view, err := repository.commitStack().BranchView(ctx)
 	if err != nil {
-		return result, err
+		return result, wrapCommitStackError(err)
 	}
 	head, err := repository.Resolve(ctx, "HEAD")
 	if err != nil {

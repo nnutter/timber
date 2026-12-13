@@ -375,7 +375,7 @@ func (s Service) resetStacks(ctx context.Context, view Snapshot, selector string
 }
 
 func (s Service) selectRange(ctx context.Context, view Snapshot, first, last string) ([]Stack, error) {
-	stacks, err := s.Repository.commitStack().SelectRange(ctx, commitstack.Snapshot(view), first, last)
+	stacks, err := s.Repository.commitStack().SelectRange(ctx, view.Snapshot, first, last)
 	if err != nil {
 		return nil, fmt.Errorf("select stacks to approve: %w", err)
 	}

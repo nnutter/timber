@@ -57,7 +57,7 @@ func TestCachePruneSharedRepositoryCache(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, out)
 	require.Empty(t, terminal)
-	cache := filepath.Join(dir, ".git", "timber-review", "cache", "patch-v2")
+	cache := filepath.Join(dir, ".git", "commitstack", "cache", "patch-v2")
 	require.NoDirExists(t, cache, "pruning an absent cache must not create it")
 	require.NoError(t, os.MkdirAll(cache, 0o700))
 	stale := filepath.Join(cache, strings.Repeat("a", 64)+".patch")

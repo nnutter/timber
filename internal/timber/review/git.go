@@ -4,6 +4,7 @@ package review
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -28,7 +29,10 @@ import (
 type Stack = commitstack.Stack
 
 // Snapshot holds the feature range and preserves Timber's review JSON format.
-type Snapshot commitstack.Snapshot
+type Snapshot struct {
+	commitstack.Snapshot
+	Path string `json:"statePath"`
+}
 
 func (s Snapshot) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
@@ -56,38 +60,36 @@ type Repository struct {
 	missingIDWarning *sync.Once
 }
 
-var quietLogger = log.New(io.Discard)
-
-// NewRepository creates command-scoped diagnostics for a source checkout.
-func NewRepository(dir string, logger *log.Logger) Repository {
-	return Repository{Dir: dir, Logger: logger, missingIDWarning: new(sync.Once)}
-}
-
 // PruneCache delegates to commitstack.
 func (r Repository) PruneCache(ctx context.Context) error {
-	return r.commitStack().PruneCache(ctx)
+	return wrapCommitStackError(r.commitStack().PruneCache(ctx))
 }
 
 // Resolve delegates to commitstack.
 func (r Repository) Resolve(ctx context.Context, ref string) (string, error) {
-	return r.commitStack().Resolve(ctx, ref)
+	sha, err := r.commitStack().Resolve(ctx, ref)
+	return sha, wrapCommitStackError(err)
 }
 
 // Snapshot requires an upstream and a single, linear feature-branch range.
 func (r Repository) Snapshot(ctx context.Context) (Snapshot, error) {
 	started := time.Now()
 	defer func() { r.logger().Debug("Repository snapshot completed", "elapsed", time.Since(started)) }()
-	view, err := r.commitStack().Snapshot(ctx)
+	raw, err := r.commitStack().Snapshot(ctx)
 	if err != nil {
-		return Snapshot(view), err
+		return Snapshot{}, wrapCommitStackError(err)
 	}
-	warnMissingChangeIDs(r, Snapshot(view))
-	return Snapshot(view), nil
+	view, err := r.wrapSnapshot(ctx, raw)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	warnMissingChangeIDs(r, view)
+	return view, nil
 }
 
 // WarmCache delegates to commitstack.
 func (r Repository) WarmCache(ctx context.Context, ref string) error {
-	return r.commitStack().WarmCache(ctx, ref)
+	return wrapCommitStackError(r.commitStack().WarmCache(ctx, ref))
 }
 
 // autoGit bounds output in memory and disables interactive Git behavior.
@@ -113,8 +115,15 @@ func (r Repository) autoGit(ctx context.Context, limit int, args ...string) (str
 }
 
 func (r Repository) checkoutView(ctx context.Context) (Snapshot, string, error) {
-	view, repo, err := r.commitStack().CheckoutView(ctx)
-	return Snapshot(view), repo, err
+	view, err := r.commitStack().CheckoutView(ctx)
+	if err != nil {
+		return Snapshot{}, "", wrapCommitStackError(err)
+	}
+	snapshot, err := r.wrapSnapshot(ctx, view)
+	if err != nil {
+		return Snapshot{}, "", err
+	}
+	return snapshot, snapshot.Repo, nil
 }
 
 func (r Repository) commitStack() commitstack.Repository {
@@ -212,6 +221,32 @@ func (r Repository) tuicr(ctx context.Context, args ...string) (*exec.Cmd, error
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = r.Environment
 	return cmd, nil
+}
+
+func (r Repository) wrapSnapshot(ctx context.Context, view commitstack.Snapshot) (Snapshot, error) {
+	if view.Branch == "" {
+		return Snapshot{}, commitstack.ErrDetachedHEAD
+	}
+	common, err := r.git(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return Snapshot{}, err
+	}
+	path := filepath.Join(common, "timber-review", "state", fmt.Sprintf("%x.json", sha256.Sum256([]byte(view.Branch))))
+	return Snapshot{Snapshot: view, Path: path}, nil
+}
+
+var quietLogger = log.New(io.Discard)
+
+// NewRepository creates command-scoped diagnostics for a source checkout.
+func NewRepository(dir string, logger *log.Logger) Repository {
+	return Repository{Dir: dir, Logger: logger, missingIDWarning: new(sync.Once)}
+}
+
+func wrapCommitStackError(err error) error {
+	if errors.Is(err, commitstack.ErrNotRepository) {
+		return fmt.Errorf("timber review must be used from inside a Git repository")
+	}
+	return err
 }
 
 func environmentValue(environment []string, key string) string {
