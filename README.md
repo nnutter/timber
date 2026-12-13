@@ -449,7 +449,7 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `stack submit` | Publish the active stack as GitHub pull requests with `gh stack submit` (`--auto`, `--open`, `--draft`, `--remote`, `--no-atomic`) |
 | `stack view` | Show the active stack from `gh stack view --json` as a table |
 | `status` | Show Git, review, and pull request status alongside worktree and repository TODO progress |
-| `check` | Validate commit messages in a Git revision range (`@{upstream}..HEAD` by default) |
+| `check` | Validate commit messages and fixup order in a Git revision range (`@{upstream}..HEAD` by default) |
 | `bump` | Create and push the next semantic version tag (`--major`/`--minor`/`--patch`, `--pattern`, `--no-push`, `--release`, `--no-open`) |
 | `hooks commit-msg` | Add a Gerrit-compatible `Change-Id` to a commit message (`timber review commit-msg` stays as a hidden alias) |
 | `todo` | Open the repository's `TODO.md` in `$EDITOR` (`@<repo>` selects a registered repository, `--worktree` opens the worktree list, `--both` opens both lists) |
