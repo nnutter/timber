@@ -247,14 +247,24 @@ func isInteractiveTodoEdit(x *todoCommandOptions, input io.Reader) bool {
 func differentGitDirs(left, right string) bool { return left != right }
 
 func ensureTodoFile(gitDir string, prompt todoTemplatePrompt) (string, error) {
-	todoPath := tododata.Path(gitDir)
-	if err := migrateRepoTodo(tododata.LegacyRepoPath(gitDir), todoPath); err != nil {
+	path, err := migratedTodoPath(gitDir)
+	if err != nil {
 		return "", fmt.Errorf("migrate repository TODO file: %w", err)
 	}
-	if err := initializeTodoFile(todoPath, prompt); err != nil {
+	if err := initializeTodoFile(path, prompt); err != nil {
 		return "", fmt.Errorf("initialize TODO file: %w", err)
 	}
-	return todoPath, nil
+	return path, nil
+}
+
+// migratedTodoPath returns the TODO list path for a Git directory after
+// moving any legacy repository list into it, without creating a new list.
+func migratedTodoPath(gitDir string) (string, error) {
+	path := tododata.Path(gitDir)
+	if err := migrateRepoTodo(tododata.LegacyRepoPath(gitDir), path); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // migrateRepoTodo preserves notes from both scopes when the main worktree
