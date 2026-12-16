@@ -1,6 +1,7 @@
 package foreach
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"path/filepath"
 	"time"
 )
+
+const promptReadyPoll = 100 * time.Millisecond
 
 const zshEnvironment = `
 typeset -g _timber_prompt_dir=$ZDOTDIR
@@ -120,6 +123,40 @@ func (p *shellPrompt) query(request string, timeout time.Duration) bool {
 		return false
 	}
 	return reply[0] == 'y'
+}
+
+// ready waits for the shell prompt to accept a request after startup. A slow
+// shell startup can outlast one read deadline, so keep the same request
+// pending until the shell answers, the context ends, or the pipe fails.
+func (p *shellPrompt) ready(ctx context.Context) bool {
+	if !p.active {
+		return false
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	if _, err := p.request.WriteString("q\n"); err != nil {
+		p.active = false
+		return false
+	}
+	var reply [1]byte
+	for {
+		if err := p.reply.SetReadDeadline(time.Now().Add(promptReadyPoll)); err != nil {
+			p.active = false
+			return false
+		}
+		_, err := p.reply.Read(reply[:])
+		if err == nil {
+			return reply[0] == 'y'
+		}
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			p.active = false
+			return false
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+	}
 }
 
 // startPromptShell wires a private control pipe into ZLE, leaving terminal input to the user.
