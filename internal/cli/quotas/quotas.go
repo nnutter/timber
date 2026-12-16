@@ -70,8 +70,8 @@ otherwise leaves out.
 
 In --tui mode, if Google AI's or ChatGPT's 5-hour usage is 0%, Timber
 waits up to 5 minutes at random and checks again. If the same window
-still shows 0% used, Timber sends "are you there?" to Antigravity or
-Codex.`,
+still shows 0% used, Timber sends "Reply OK." to Antigravity or Codex
+with its cheapest model and lowest reasoning effort.`,
 		Args: cobra.NoArgs,
 		RunE: run(deps, &keep, &asJSON, &rolling, quotas.NewWarmer(recheck)),
 	}

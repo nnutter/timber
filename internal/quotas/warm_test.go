@@ -39,7 +39,7 @@ func TestWarmerRechecksOnlyUnusedServicesAndContinuesPastErrors(t *testing.T) {
 		t.Setenv("PATH", dir)
 		antigravity := filepath.Join(dir, "antigravity")
 		codex := filepath.Join(dir, "codex")
-		require.NoError(t, os.WriteFile(antigravity, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+		require.NoError(t, os.WriteFile(antigravity, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nexit 1\n"), 0o700))
 		require.NoError(t, os.WriteFile(codex, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n"), 0o700))
 
 		var rechecked []string
@@ -57,8 +57,11 @@ func TestWarmerRechecksOnlyUnusedServicesAndContinuesPastErrors(t *testing.T) {
 			assert.Contains(t, err.Error(), "warm antigravity")
 		})
 		assert.Equal(t, []string{googleID, codexID}, rechecked)
+		googleArgs, err := os.ReadFile(antigravity + ".args")
+		require.NoError(t, err)
+		assert.Equal(t, "--model\ngemini-4-hydrogen-low\n--prompt\nReply OK.\n", string(googleArgs))
 		got, err := os.ReadFile(codex + ".args")
 		require.NoError(t, err)
-		assert.Equal(t, "exec\n--ephemeral\n--skip-git-repo-check\nare you there?\n", string(got))
+		assert.Equal(t, "exec\n--ephemeral\n--skip-git-repo-check\n-m\ngpt-6-luna\n-c\nmodel_reasoning_effort=low\n-c\nmodel_verbosity=low\n-c\nmodel_reasoning_summary=none\n-c\nservice_tier=default\nReply OK.\n", string(got))
 	})
 }

@@ -14,7 +14,10 @@ import (
 
 const (
 	maxWarmDelay = 5 * time.Minute
-	warmPrompt   = "are you there?"
+	warmPrompt   = "Reply OK."
+
+	googleWarmModel = "gemini-4-hydrogen-low"
+	codexWarmModel  = "gpt-6-luna"
 )
 
 // Warmer checks a snapshot and prompts providers whose five-hour windows remain unused.
@@ -36,7 +39,7 @@ var warmTargets = []warmTarget{
 		serviceID: googleID,
 		unused:    unusedGoogleWindows,
 		warm: func(ctx context.Context) error {
-			if err := exec.CommandContext(ctx, "antigravity", "--prompt", warmPrompt).Run(); err != nil {
+			if err := exec.CommandContext(ctx, "antigravity", "--model", googleWarmModel, "--prompt", warmPrompt).Run(); err != nil {
 				return fmt.Errorf("warm antigravity: %w", err)
 			}
 			return nil
@@ -46,7 +49,18 @@ var warmTargets = []warmTarget{
 		serviceID: codexID,
 		unused:    unusedCodexWindows,
 		warm: func(ctx context.Context) error {
-			if err := exec.CommandContext(ctx, "codex", "exec", "--ephemeral", "--skip-git-repo-check", warmPrompt).Run(); err != nil {
+			err := exec.CommandContext(ctx, "codex",
+				"exec",
+				"--ephemeral",
+				"--skip-git-repo-check",
+				"-m", codexWarmModel,
+				"-c", "model_reasoning_effort=low",
+				"-c", "model_verbosity=low",
+				"-c", "model_reasoning_summary=none",
+				"-c", "service_tier=default",
+				warmPrompt,
+			).Run()
+			if err != nil {
 				return fmt.Errorf("warm codex: %w", err)
 			}
 			return nil

@@ -264,7 +264,7 @@ func (t *commandTab) startZsh(ctx context.Context, child *exec.Cmd, directory st
 	t.prompt = prompt
 	stopHangup := context.AfterFunc(ctx, func() { hangupProcessGroup(child.Process) })
 	defer stopHangup()
-	if prompt.query("q", 5*time.Second) {
+	if prompt.ready(ctx) {
 		if err := os.WriteFile(filepath.Join(directory, shellInputMarker), nil, 0o600); err != nil {
 			_, _ = fmt.Fprintf(t.diagnostic, "advertise shell input: %v\n", err)
 		}

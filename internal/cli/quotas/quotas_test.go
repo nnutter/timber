@@ -317,12 +317,16 @@ func TestQuotasAutomaticallyWarmsOnlyWhenStillAtZero(t *testing.T) {
 	googleGroup := "google-ai-gemini-models"
 	usedCodex := []quotas.Limit{{Label: "5 hours", Window: 5 * time.Hour, Percent: 1}}
 	unusedCodex := []quotas.Limit{{Label: "5 hours", Window: 5 * time.Hour}}
+	const (
+		warmGoogleArgs = "--model\ngemini-4-hydrogen-low\n--prompt\nReply OK.\n"
+		warmCodexArgs  = "exec\n--ephemeral\n--skip-git-repo-check\n-m\ngpt-6-luna\n-c\nmodel_reasoning_effort=low\n-c\nmodel_verbosity=low\n-c\nmodel_reasoning_summary=none\n-c\nservice_tier=default\nReply OK.\n"
+	)
 	for _, tc := range []testCase{
 		{
 			name:            "Google AI window still unused",
 			initial:         step{googleID: googleGroup, codexLimits: usedCodex},
 			recheck:         []step{{googleID: googleGroup, codexLimits: usedCodex}},
-			wantAntigravity: "--prompt\nare you there?\n",
+			wantAntigravity: warmGoogleArgs,
 		},
 		{
 			name:    "Google AI window used during wait",
@@ -338,7 +342,7 @@ func TestQuotasAutomaticallyWarmsOnlyWhenStillAtZero(t *testing.T) {
 			name:      "Codex window still unused",
 			initial:   step{googleID: googleGroup, googlePercent: 1, codexLimits: unusedCodex},
 			recheck:   []step{{googleID: googleGroup, googlePercent: 1, codexLimits: unusedCodex}},
-			wantCodex: "exec\n--ephemeral\n--skip-git-repo-check\nare you there?\n",
+			wantCodex: warmCodexArgs,
 		},
 		{
 			name:    "Codex window used during wait",
@@ -359,8 +363,8 @@ func TestQuotasAutomaticallyWarmsOnlyWhenStillAtZero(t *testing.T) {
 			name:            "Google AI and Codex windows both still unused",
 			initial:         step{googleID: googleGroup, codexLimits: unusedCodex},
 			recheck:         []step{{googleID: googleGroup, codexLimits: unusedCodex}},
-			wantAntigravity: "--prompt\nare you there?\n",
-			wantCodex:       "exec\n--ephemeral\n--skip-git-repo-check\nare you there?\n",
+			wantAntigravity: warmGoogleArgs,
+			wantCodex:       warmCodexArgs,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
