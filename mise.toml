@@ -1,5 +1,5 @@
 [tools]
-jactionlint = "latest"
+arbitre = "latest"
 # constable embeds the errcheck, sumtype, testifylint, and nilaway analyzers,
 # so it replaces those linters rather than running beside them.
 "github:nnutter/constable" = { version = "latest", minimum_release_age = "0" }
@@ -14,7 +14,7 @@ go = "latest"
 "go:golang.org/x/tools/cmd/goimports" = "latest"
 "go:golang.org/x/vuln/cmd/govulncheck" = "latest"
 gofumpt = "latest"
-hk = "2.16.0"
+hk = "2.18.0"
 node = "latest"
 oxfmt = "latest"
 oxlint = "latest"
