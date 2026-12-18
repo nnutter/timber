@@ -1,4 +1,4 @@
-package quotas
+package quotas_test
 
 import (
 	"testing"
@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/nnutter/timber/internal/quotas"
 )
 
 func TestEncodeKeepsTheServiceOrderAndTheClocks(t *testing.T) {
@@ -14,35 +16,35 @@ func TestEncodeKeepsTheServiceOrderAndTheClocks(t *testing.T) {
 	// Sooner wastes less of its hour than Later wastes of its week, so the
 	// screen would list Later first. A used-up five-hour window would also
 	// hide the five-minute window. The panel sorts and hides for itself.
-	sooner := Report{
+	sooner := quotas.Report{
 		ID:   "sooner",
 		Name: "Sooner",
 		OK:   true,
-		Limits: []Limit{
+		Limits: []quotas.Limit{
 			{
-				Label: "Hour", Percent: 90, Level: LevelWarning,
+				Label: "Hour", Percent: 90, Level: quotas.LevelWarning,
 				Window: time.Hour, ResetsAt: now.Add(time.Hour),
 			},
 			{Label: "Open", Percent: 0},
 			{
-				Label: "Credits", Percent: 12.5, Level: LevelCritical,
+				Label: "Credits", Percent: 12.5, Level: quotas.LevelCritical,
 				RemainingCredits: 0, HasRemainingCredits: true,
 			},
 		},
-		Balance: &Balance{Currency: "USD", Total: 1.5, Granted: 1, ToppedUp: 0, Enough: false},
+		Balance: &quotas.Balance{Currency: "USD", Total: 1.5, Granted: 1, ToppedUp: 0, Enough: false},
 	}
-	later := Report{
+	later := quotas.Report{
 		ID:    "later",
 		Name:  "Later",
 		OK:    true,
 		Notes: []string{"spare"},
-		Limits: []Limit{
+		Limits: []quotas.Limit{
 			{
 				Label: "Week", Percent: 10, Binding: true,
 				Window: 7 * 24 * time.Hour, ResetsAt: now.Add(7 * 24 * time.Hour),
 			},
 			{
-				Label: "5 hours", Percent: 100, Level: LevelCritical,
+				Label: "5 hours", Percent: 100, Level: quotas.LevelCritical,
 				Window: 5 * time.Hour, ResetsAt: now.Add(5 * time.Hour),
 			},
 			{
@@ -51,14 +53,14 @@ func TestEncodeKeepsTheServiceOrderAndTheClocks(t *testing.T) {
 			},
 		},
 	}
-	snapshot := Snapshot{FetchedAt: now, Reports: []Report{
+	snapshot := quotas.Snapshot{FetchedAt: now, Reports: []quotas.Report{
 		sooner,
 		{ID: "gone", Name: "Gone", Missing: true, Error: "not signed in"},
 		later,
 		{ID: "down", Name: "Down", Error: "offline"},
 	}}
 
-	encoded, err := Encode(snapshot)
+	encoded, err := quotas.Encode(snapshot)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
 		"fetchedAt": "2026-03-01T12:00:00Z",
@@ -133,7 +135,7 @@ func TestEncodeKeepsTheServiceOrderAndTheClocks(t *testing.T) {
 		]
 	}`, string(encoded))
 
-	empty, err := Encode(Snapshot{})
+	empty, err := quotas.Encode(quotas.Snapshot{})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"fetchedAt": null, "reports": []}`, string(empty))
 }

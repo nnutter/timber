@@ -1,4 +1,4 @@
-package quotas
+package quotas_test
 
 import (
 	"bytes"
@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	cliquotas "github.com/nnutter/timber/internal/cli/quotas"
 	"github.com/nnutter/timber/internal/quotas"
 )
 
@@ -23,7 +24,7 @@ func TestQuotasPrintsThePlanToSpendFirst(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	var fresh bool
-	command := New(Dependencies{
+	command := cliquotas.New(cliquotas.Dependencies{
 		Now: func() time.Time { return now },
 		Read: func(_ context.Context, force bool) (quotas.Snapshot, error) {
 			fresh = force
@@ -58,7 +59,7 @@ func TestQuotasPrintsThePlanToSpendFirst(t *testing.T) {
 
 func TestQuotasSaysWhenNothingIsSignedIn(t *testing.T) {
 	t.Parallel()
-	command := New(Dependencies{
+	command := cliquotas.New(cliquotas.Dependencies{
 		Read: func(context.Context, bool) (quotas.Snapshot, error) {
 			return quotas.Snapshot{}, nil
 		},
@@ -74,7 +75,7 @@ func TestQuotasSaysWhenNothingIsSignedIn(t *testing.T) {
 
 func TestQuotasReturnsAFailedRead(t *testing.T) {
 	t.Parallel()
-	command := New(Dependencies{
+	command := cliquotas.New(cliquotas.Dependencies{
 		Read: func(context.Context, bool) (quotas.Snapshot, error) {
 			return quotas.Snapshot{}, errors.New("offline")
 		},
@@ -90,7 +91,7 @@ func TestQuotasReturnsAFailedRead(t *testing.T) {
 
 func TestQuotasTUINeedsATerminal(t *testing.T) {
 	t.Parallel()
-	command := New(Dependencies{
+	command := cliquotas.New(cliquotas.Dependencies{
 		Read: func(context.Context, bool) (quotas.Snapshot, error) {
 			require.Fail(t, "read the services")
 			return quotas.Snapshot{}, nil
@@ -118,7 +119,7 @@ func TestQuotasJSONPrintsTheReportOnce(t *testing.T) {
 		Limits: []quotas.Limit{{Label: "Week", Percent: 10}},
 	}}}
 	var fresh bool
-	command := New(Dependencies{
+	command := cliquotas.New(cliquotas.Dependencies{
 		Read: func(_ context.Context, force bool) (quotas.Snapshot, error) {
 			fresh = force
 			return snapshot, nil
@@ -142,7 +143,7 @@ func TestQuotasJSONPrintsTheReportOnce(t *testing.T) {
 
 func TestQuotasJSONReturnsAFailedRead(t *testing.T) {
 	t.Parallel()
-	command := New(Dependencies{
+	command := cliquotas.New(cliquotas.Dependencies{
 		Read: func(context.Context, bool) (quotas.Snapshot, error) {
 			return quotas.Snapshot{}, errors.New("offline")
 		},
@@ -161,7 +162,7 @@ func TestQuotasJSONReturnsAFailedRead(t *testing.T) {
 
 func TestQuotasJSONAndTUICannotCombine(t *testing.T) {
 	t.Parallel()
-	command := New(Dependencies{
+	command := cliquotas.New(cliquotas.Dependencies{
 		Read: func(context.Context, bool) (quotas.Snapshot, error) {
 			require.Fail(t, "read the services")
 			return quotas.Snapshot{}, nil
@@ -207,7 +208,7 @@ func TestQuotasHidesOpenCodeRollingUnlessAsked(t *testing.T) {
 	assert.Contains(t, shown, "Month")
 
 	var refreshed quotas.Snapshot
-	command := New(Dependencies{
+	command := cliquotas.New(cliquotas.Dependencies{
 		Read:        read,
 		Interactive: func(io.Reader) bool { return true },
 		RunTUI: func(_ context.Context, _ io.Reader, _ io.Writer, read quotas.Reader, _ quotas.Warmer, _ ...string) error {
@@ -240,7 +241,7 @@ func TestQuotasTUIPassesResumeArgs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var gotResume []string
-			command := New(Dependencies{
+			command := cliquotas.New(cliquotas.Dependencies{
 				Read:        func(context.Context, bool) (quotas.Snapshot, error) { return quotas.Snapshot{}, nil },
 				Interactive: func(io.Reader) bool { return true },
 				RunTUI: func(_ context.Context, _ io.Reader, _ io.Writer, _ quotas.Reader, _ quotas.Warmer, resume ...string) error {
@@ -279,7 +280,7 @@ func TestQuotasDoesNotWarmOutsideTUI(t *testing.T) {
 			const script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.args\"\n"
 			require.NoError(t, os.WriteFile(agent, []byte(script), 0o700))
 			var calls int
-			command := New(Dependencies{
+			command := cliquotas.New(cliquotas.Dependencies{
 				Read: func(context.Context, bool) (quotas.Snapshot, error) {
 					calls++
 					return quotas.Snapshot{Reports: []quotas.Report{
@@ -379,7 +380,7 @@ func TestQuotasAutomaticallyWarmsOnlyWhenStillAtZero(t *testing.T) {
 				var calls int
 				started := time.Now()
 				steps := append([]step{tc.initial}, tc.recheck...)
-				command := New(Dependencies{
+				command := cliquotas.New(cliquotas.Dependencies{
 					Interactive: func(io.Reader) bool { return true },
 					Read: func(_ context.Context, fresh bool) (quotas.Snapshot, error) {
 						require.True(t, fresh)
@@ -430,7 +431,7 @@ func assertRecordedArgs(t *testing.T, path, want string) {
 
 func quotasOutput(t *testing.T, read quotas.Reader, args ...string) string {
 	t.Helper()
-	command := New(Dependencies{
+	command := cliquotas.New(cliquotas.Dependencies{
 		Read:  read,
 		Now:   func() time.Time { return time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC) },
 		Width: func(io.Writer) int { return 40 },

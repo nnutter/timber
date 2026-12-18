@@ -1,4 +1,4 @@
-package create
+package create_test
 
 import (
 	"bytes"
@@ -10,14 +10,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nnutter/timber/internal/cli/pr/create"
+
 	"github.com/nnutter/timber/internal/timber"
 )
 
 func TestCreatePassesFlagsAndReportsURL(t *testing.T) {
 	var raw string
-	var draft Draft
-	command := New(Dependencies{
-		Create: func(_ context.Context, _ io.Reader, selector string, given Draft) (string, error) {
+	var draft create.Draft
+	command := create.New(create.Dependencies{
+		Create: func(_ context.Context, _ io.Reader, selector string, given create.Draft) (string, error) {
 			raw = selector
 			draft = given
 			return "https://github.com/owner/timber/pull/7", nil
@@ -35,12 +37,12 @@ func TestCreatePassesFlagsAndReportsURL(t *testing.T) {
 	assert.Equal(t, "https://github.com/owner/timber/pull/7\n", stdout.String())
 	assert.Empty(t, stderr.String())
 	assert.Equal(t, "feature/pull@owner/timber", raw)
-	assert.Equal(t, Draft{Title: "Add login", Body: "Body text", Base: "develop", Draft: true}, draft)
+	assert.Equal(t, create.Draft{Title: "Add login", Body: "Body text", Base: "develop", Draft: true}, draft)
 }
 
 func TestCreateRequiresTitle(t *testing.T) {
-	command := New(Dependencies{
-		Create: func(context.Context, io.Reader, string, Draft) (string, error) {
+	command := create.New(create.Dependencies{
+		Create: func(context.Context, io.Reader, string, create.Draft) (string, error) {
 			require.Fail(t, "create must not run without a title")
 			return "", nil
 		},
@@ -56,9 +58,9 @@ func TestCreateRequiresTitle(t *testing.T) {
 }
 
 func TestCreatePassesAutoMergeFlags(t *testing.T) {
-	var draft Draft
-	command := New(Dependencies{
-		Create: func(_ context.Context, _ io.Reader, _ string, given Draft) (string, error) {
+	var draft create.Draft
+	command := create.New(create.Dependencies{
+		Create: func(_ context.Context, _ io.Reader, _ string, given create.Draft) (string, error) {
 			draft = given
 			return "https://github.com/owner/timber/pull/7", nil
 		},
@@ -74,7 +76,7 @@ func TestCreatePassesAutoMergeFlags(t *testing.T) {
 	require.NoError(t, command.Execute())
 	assert.Equal(t, "https://github.com/owner/timber/pull/7\n", stdout.String())
 	assert.Empty(t, stderr.String())
-	assert.Equal(t, Draft{Title: "Add auto-merge", AutoMerge: true, MergeMethod: timber.PullRequestSquashMerge{}}, draft)
+	assert.Equal(t, create.Draft{Title: "Add auto-merge", AutoMerge: true, MergeMethod: timber.PullRequestSquashMerge{}}, draft)
 }
 
 func TestCreateRejectsInvalidAutoMergeFlags(t *testing.T) {
@@ -100,8 +102,8 @@ func TestCreateRejectsInvalidAutoMergeFlags(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			command := New(Dependencies{
-				Create: func(context.Context, io.Reader, string, Draft) (string, error) {
+			command := create.New(create.Dependencies{
+				Create: func(context.Context, io.Reader, string, create.Draft) (string, error) {
 					require.Fail(t, "create must not run with invalid flags")
 					return "", nil
 				},
@@ -122,8 +124,8 @@ func TestCreateRejectsInvalidAutoMergeFlags(t *testing.T) {
 
 func TestCreateCompletesMergeMethodFlag(t *testing.T) {
 	root := &cobra.Command{Use: "pr"}
-	root.AddCommand(New(Dependencies{
-		Create: func(context.Context, io.Reader, string, Draft) (string, error) {
+	root.AddCommand(create.New(create.Dependencies{
+		Create: func(context.Context, io.Reader, string, create.Draft) (string, error) {
 			return "", nil
 		},
 		Complete: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {

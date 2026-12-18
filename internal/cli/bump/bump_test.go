@@ -1,4 +1,4 @@
-package bump
+package bump_test
 
 import (
 	"bytes"
@@ -10,12 +10,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nnutter/timber/internal/cli/bump"
+
 	versionbump "github.com/nnutter/timber/internal/timber/bump"
 )
 
-func newTestCommand(bump func(context.Context, io.Reader, io.Writer, string, Request) (Result, error)) *cobra.Command {
-	command := New(Dependencies{
-		Bump: bump,
+func newTestCommand(runBump func(context.Context, io.Reader, io.Writer, string, bump.Request) (bump.Result, error)) *cobra.Command {
+	command := bump.New(bump.Dependencies{
+		Bump: runBump,
 		Complete: func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		},
@@ -26,11 +28,11 @@ func newTestCommand(bump func(context.Context, io.Reader, io.Writer, string, Req
 
 func TestBumpPassesFlagsAndPrintsTag(t *testing.T) {
 	var raw string
-	var request Request
-	command := newTestCommand(func(_ context.Context, _ io.Reader, _ io.Writer, selector string, given Request) (Result, error) {
+	var request bump.Request
+	command := newTestCommand(func(_ context.Context, _ io.Reader, _ io.Writer, selector string, given bump.Request) (bump.Result, error) {
 		raw = selector
 		request = given
-		return Result{Tag: "v1.2.4"}, nil
+		return bump.Result{Tag: "v1.2.4"}, nil
 	})
 	command.SetArgs([]string{"release@owner/timber", "--patch", "--pattern", "v1.*", "--no-push"})
 	var stdout bytes.Buffer
@@ -40,12 +42,12 @@ func TestBumpPassesFlagsAndPrintsTag(t *testing.T) {
 	require.NoError(t, command.Execute())
 	assert.Equal(t, "v1.2.4\n", stdout.String())
 	assert.Equal(t, "release@owner/timber", raw)
-	assert.Equal(t, Request{Kind: versionbump.Patch, Pattern: "v1.*", NoPush: true}, request)
+	assert.Equal(t, bump.Request{Kind: versionbump.Patch, Pattern: "v1.*", NoPush: true}, request)
 }
 
 func TestBumpPrintsTagAndReleaseURL(t *testing.T) {
-	command := newTestCommand(func(context.Context, io.Reader, io.Writer, string, Request) (Result, error) {
-		return Result{Tag: "v1.2.4", ReleaseURL: "https://github.com/owner/timber/releases/tag/v1.2.4"}, nil
+	command := newTestCommand(func(context.Context, io.Reader, io.Writer, string, bump.Request) (bump.Result, error) {
+		return bump.Result{Tag: "v1.2.4", ReleaseURL: "https://github.com/owner/timber/releases/tag/v1.2.4"}, nil
 	})
 	command.SetArgs([]string{"--patch", "--release", "--no-open"})
 	var stdout bytes.Buffer
@@ -57,24 +59,24 @@ func TestBumpPrintsTagAndReleaseURL(t *testing.T) {
 }
 
 func TestBumpPassesReleaseFlags(t *testing.T) {
-	var request Request
-	command := newTestCommand(func(_ context.Context, _ io.Reader, _ io.Writer, _ string, given Request) (Result, error) {
+	var request bump.Request
+	command := newTestCommand(func(_ context.Context, _ io.Reader, _ io.Writer, _ string, given bump.Request) (bump.Result, error) {
 		request = given
-		return Result{Tag: "v1.2.4"}, nil
+		return bump.Result{Tag: "v1.2.4"}, nil
 	})
 	command.SetArgs([]string{"--minor", "--release", "--no-open"})
 	command.SetOut(&bytes.Buffer{})
 	command.SetErr(&bytes.Buffer{})
 
 	require.NoError(t, command.Execute())
-	assert.Equal(t, Request{Kind: versionbump.Minor, Release: true, NoOpen: true}, request)
+	assert.Equal(t, bump.Request{Kind: versionbump.Minor, Release: true, NoOpen: true}, request)
 }
 
 func TestBumpDefaultsToTheCurrentWorktree(t *testing.T) {
 	raw := "unset"
-	command := newTestCommand(func(_ context.Context, _ io.Reader, _ io.Writer, selector string, _ Request) (Result, error) {
+	command := newTestCommand(func(_ context.Context, _ io.Reader, _ io.Writer, selector string, _ bump.Request) (bump.Result, error) {
 		raw = selector
-		return Result{Tag: "v2.0.0"}, nil
+		return bump.Result{Tag: "v2.0.0"}, nil
 	})
 	command.SetArgs([]string{"--major"})
 	command.SetOut(&bytes.Buffer{})
@@ -95,9 +97,9 @@ func TestBumpRequiresExactlyOneKind(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			command := newTestCommand(func(context.Context, io.Reader, io.Writer, string, Request) (Result, error) {
+			command := newTestCommand(func(context.Context, io.Reader, io.Writer, string, bump.Request) (bump.Result, error) {
 				require.Fail(t, "bump must not run without exactly one kind")
-				return Result{}, nil
+				return bump.Result{}, nil
 			})
 			command.SetArgs(tt.args)
 			command.SetOut(&bytes.Buffer{})
@@ -109,8 +111,8 @@ func TestBumpRequiresExactlyOneKind(t *testing.T) {
 }
 
 func TestBumpReportsBumpErrors(t *testing.T) {
-	command := newTestCommand(func(context.Context, io.Reader, io.Writer, string, Request) (Result, error) {
-		return Result{}, assert.AnError
+	command := newTestCommand(func(context.Context, io.Reader, io.Writer, string, bump.Request) (bump.Result, error) {
+		return bump.Result{}, assert.AnError
 	})
 	command.SetArgs([]string{"--minor"})
 	command.SetOut(&bytes.Buffer{})

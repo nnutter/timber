@@ -1,10 +1,12 @@
-package config
+package config_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/nnutter/timber/internal/timber/config"
 )
 
 func TestUpdateStripGitHubOwners(t *testing.T) {
@@ -58,7 +60,7 @@ func TestUpdateStripGitHubOwners(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := UpdateStripGitHubOwners(test.current, test.add, test.remove)
+			got, err := config.UpdateStripGitHubOwners(test.current, test.add, test.remove)
 			require.NoError(t, err)
 			assert.Equal(t, test.want, got)
 		})
@@ -70,7 +72,7 @@ func TestUpdateStripGitHubOwnersRejectsInvalidOwners(t *testing.T) {
 	for _, owner := range []string{"", "  ", "nnutter/timber", "nn utter"} {
 		t.Run(owner, func(t *testing.T) {
 			t.Parallel()
-			_, err := UpdateStripGitHubOwners(nil, []string{owner}, nil)
+			_, err := config.UpdateStripGitHubOwners(nil, []string{owner}, nil)
 			require.Error(t, err)
 		})
 	}
