@@ -1,10 +1,12 @@
-package todo
+package todo_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/nnutter/timber/internal/timber/todo"
 )
 
 func TestPruneCompleted(t *testing.T) {
@@ -100,7 +102,7 @@ func TestPruneCompleted(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			pruned, outcome := PruneCompleted(testCase.contents)
+			pruned, outcome := todo.PruneCompleted(testCase.contents)
 
 			assert.Equal(t, testCase.pruned, pruned)
 			assert.Equal(t, testCase.removed, titles(outcome.Removed))
@@ -112,7 +114,7 @@ func TestPruneCompleted(t *testing.T) {
 func TestPruneCompletedRecordsLineNumbers(t *testing.T) {
 	t.Parallel()
 
-	_, outcome := PruneCompleted("# TODOs\n\n- [x] Done\n  - [x] Child\n")
+	_, outcome := todo.PruneCompleted("# TODOs\n\n- [x] Done\n  - [x] Child\n")
 
 	require.Len(t, outcome.Removed, 2)
 	assert.Equal(t, 3, outcome.Removed[0].ID)
@@ -124,14 +126,14 @@ func TestPruneCompletedIsIdempotent(t *testing.T) {
 	t.Parallel()
 
 	const contents = "- [x] Done\n  - [x] Child\n- [ ] Open\n"
-	pruned, _ := PruneCompleted(contents)
-	again, outcome := PruneCompleted(pruned)
+	pruned, _ := todo.PruneCompleted(contents)
+	again, outcome := todo.PruneCompleted(pruned)
 
 	assert.Equal(t, pruned, again)
 	assert.Empty(t, outcome.Removed)
 }
 
-func titles(entries []Entry) []string {
+func titles(entries []todo.Entry) []string {
 	var result []string
 	for _, entry := range entries {
 		result = append(result, entry.Title)

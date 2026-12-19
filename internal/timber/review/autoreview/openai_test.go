@@ -1,4 +1,4 @@
-package autoreview
+package autoreview_test
 
 import (
 	"encoding/json/v2"
@@ -11,6 +11,8 @@ import (
 	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/nnutter/timber/internal/timber/review/autoreview"
 )
 
 func TestOpenAIFinalVerdict(t *testing.T) {
@@ -25,7 +27,7 @@ func TestOpenAIFinalVerdict(t *testing.T) {
 			return
 		}
 		assert.Equal(t, false, request["store"])
-		assert.InDelta(t, DefaultMaxOutputTokens, request["max_output_tokens"], 0)
+		assert.InDelta(t, autoreview.DefaultMaxOutputTokens, request["max_output_tokens"], 0)
 		text, _ := request["text"].(map[string]any)
 		format, _ := text["format"].(map[string]any)
 		assert.Equal(t, "json_schema", format["type"])
@@ -36,8 +38,8 @@ func TestOpenAIFinalVerdict(t *testing.T) {
 	}))
 	defer server.Close()
 	client := openai.NewClient(option.WithAPIKey("test"), option.WithBaseURL(server.URL+"/"))
-	evaluator := OpenAI{Client: client, Model: "test-model"}
-	verdict, err := evaluator.Evaluate(t.Context(), Input{Subject: "Refactor: example"}, nil)
+	evaluator := autoreview.OpenAI{Client: client, Model: "test-model"}
+	verdict, err := evaluator.Evaluate(t.Context(), autoreview.Input{Subject: "Refactor: example"}, nil)
 	require.NoError(t, err)
 	require.Equal(t, "approve", verdict.Decision)
 	require.Equal(t, "actual-model", verdict.Model)
@@ -59,7 +61,7 @@ func TestOpenAISendsConfiguredOutputBudget(t *testing.T) {
 		_, _ = io.WriteString(w, `{"id":"resp_1","model":"m","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"{\"decision\":\"needs-human-review\",\"reason\":\"uncertain\",\"evidence\":[]}"}]}]}`)
 	}))
 	defer server.Close()
-	evaluator := OpenAI{Client: openai.NewClient(option.WithAPIKey("test"), option.WithBaseURL(server.URL+"/")), Model: "m", MaxOutputTokens: 2048}
-	_, err := evaluator.Evaluate(t.Context(), Input{}, nil)
+	evaluator := autoreview.OpenAI{Client: openai.NewClient(option.WithAPIKey("test"), option.WithBaseURL(server.URL+"/")), Model: "m", MaxOutputTokens: 2048}
+	_, err := evaluator.Evaluate(t.Context(), autoreview.Input{}, nil)
 	require.NoError(t, err)
 }

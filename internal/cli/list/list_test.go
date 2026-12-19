@@ -1,4 +1,4 @@
-package list
+package list_test
 
 import (
 	"testing"
@@ -6,11 +6,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/nnutter/timber/internal/cli/list"
 )
 
 func TestListSortValue(t *testing.T) {
 	t.Parallel()
-	command := New(Dependencies{})
+	command := list.New(list.Dependencies{})
 	flag := command.Flags().Lookup("sort")
 	require.NotNil(t, flag)
 	assert.Equal(t, "recency", flag.DefValue)
@@ -27,7 +29,7 @@ func TestListSortValue(t *testing.T) {
 
 func TestListSortCompletion(t *testing.T) {
 	t.Parallel()
-	command := New(Dependencies{})
+	command := list.New(list.Dependencies{})
 	complete, found := command.GetFlagCompletionFunc("sort")
 	require.True(t, found)
 	for _, tc := range []struct {

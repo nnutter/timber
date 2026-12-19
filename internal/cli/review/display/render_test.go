@@ -1,9 +1,11 @@
-package display
+package display_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/nnutter/timber/internal/cli/review/display"
 
 	"github.com/nnutter/timber/internal/timber/review"
 )
@@ -26,7 +28,7 @@ func TestEntryStatusLabelNamesModelResults(t *testing.T) {
 			if tc.attempt != nil {
 				entry.Status = tc.attempt.Status
 			}
-			require.Equal(t, tc.want, EntryStatusLabel(entry))
+			require.Equal(t, tc.want, display.EntryStatusLabel(entry))
 		})
 	}
 }
