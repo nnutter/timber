@@ -96,6 +96,7 @@ fi
 '''
 
 [tasks.check]
+depends = ["setup"]
 description = "Check all files without writing fixes"
 run = "hk check --all"
 
