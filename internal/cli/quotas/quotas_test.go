@@ -237,6 +237,7 @@ func TestQuotasTUIPassesResumeArgs(t *testing.T) {
 	for _, tc := range []testCase{
 		{name: "default", args: []string{"--tui"}, wantTail: []string{"quotas", "--tui"}},
 		{name: "rolling", args: []string{"--tui", "--rolling"}, wantTail: []string{"quotas", "--tui", "--rolling"}},
+		{name: "warm", args: []string{"--tui", "--warm"}, wantTail: []string{"quotas", "--tui", "--warm"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -264,7 +265,7 @@ func TestQuotasTUIPassesResumeArgs(t *testing.T) {
 	}
 }
 
-func TestQuotasDoesNotWarmOutsideTUI(t *testing.T) {
+func TestQuotasDoesNotWarmWithoutWarm(t *testing.T) {
 	type testCase struct {
 		name string
 		args []string
@@ -272,6 +273,7 @@ func TestQuotasDoesNotWarmOutsideTUI(t *testing.T) {
 	for _, tc := range []testCase{
 		{name: "default"},
 		{name: "json", args: []string{"--json"}},
+		{name: "tui", args: []string{"--tui"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -279,30 +281,66 @@ func TestQuotasDoesNotWarmOutsideTUI(t *testing.T) {
 			agent := filepath.Join(dir, "antigravity")
 			const script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.args\"\n"
 			require.NoError(t, os.WriteFile(agent, []byte(script), 0o700))
-			var calls int
-			command := cliquotas.New(cliquotas.Dependencies{
-				Read: func(context.Context, bool) (quotas.Snapshot, error) {
-					calls++
-					return quotas.Snapshot{Reports: []quotas.Report{
-						{ID: "google-ai-gemini-models", OK: true, Limits: []quotas.Limit{
-							{Label: "5 hours", Window: 5 * time.Hour},
-						}},
-					}}, nil
-				},
-			})
-			command.SetIn(&bytes.Buffer{})
-			command.SetOut(&bytes.Buffer{})
-			command.SetErr(&bytes.Buffer{})
-			command.SetArgs(tc.args)
+			synctest.Test(t, func(t *testing.T) {
+				var calls int
+				command := cliquotas.New(cliquotas.Dependencies{
+					Interactive: func(io.Reader) bool { return true },
+					Read: func(context.Context, bool) (quotas.Snapshot, error) {
+						calls++
+						return quotas.Snapshot{Reports: []quotas.Report{
+							{ID: "google-ai-gemini-models", OK: true, Limits: []quotas.Limit{
+								{Label: "5 hours", Window: 5 * time.Hour},
+							}},
+						}}, nil
+					},
+					RunTUI: func(ctx context.Context, _ io.Reader, _ io.Writer, read quotas.Reader, warm quotas.Warmer, _ ...string) error {
+						snapshot, err := read(ctx, true)
+						if err != nil {
+							return err
+						}
+						if warm == nil {
+							return nil
+						}
+						return warm(ctx, snapshot)
+					},
+				})
+				command.SetIn(&bytes.Buffer{})
+				command.SetOut(&bytes.Buffer{})
+				command.SetErr(&bytes.Buffer{})
+				command.SetArgs(tc.args)
 
-			require.NoError(t, command.ExecuteContext(t.Context()))
-			assert.Equal(t, 1, calls)
+				require.NoError(t, command.ExecuteContext(t.Context()))
+				assert.Equal(t, 1, calls)
+			})
 			assert.NoFileExists(t, agent+".args")
 		})
 	}
 }
 
-func TestQuotasAutomaticallyWarmsOnlyWhenStillAtZero(t *testing.T) {
+func TestQuotasWarmNeedsTUI(t *testing.T) {
+	t.Parallel()
+	command := cliquotas.New(cliquotas.Dependencies{
+		Read: func(context.Context, bool) (quotas.Snapshot, error) {
+			require.Fail(t, "read the services")
+			return quotas.Snapshot{}, nil
+		},
+		RunTUI: func(context.Context, io.Reader, io.Writer, quotas.Reader, quotas.Warmer, ...string) error {
+			require.Fail(t, "started the tui")
+			return nil
+		},
+	})
+	command.SetIn(&bytes.Buffer{})
+	command.SetOut(&bytes.Buffer{})
+	command.SetErr(&bytes.Buffer{})
+	command.SetArgs([]string{"--warm"})
+
+	err := command.ExecuteContext(t.Context())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "warm")
+	assert.Contains(t, err.Error(), "tui")
+}
+
+func TestQuotasWarmsOnlyWhenAskedAndStillAtZero(t *testing.T) {
 	type step struct {
 		googleID      string
 		googlePercent float64
@@ -408,7 +446,7 @@ func TestQuotasAutomaticallyWarmsOnlyWhenStillAtZero(t *testing.T) {
 				command.SetIn(&bytes.Buffer{})
 				command.SetOut(&bytes.Buffer{})
 				command.SetErr(&bytes.Buffer{})
-				command.SetArgs([]string{"--tui"})
+				command.SetArgs([]string{"--tui", "--warm"})
 				require.NoError(t, command.ExecuteContext(t.Context()))
 				assert.Equal(t, len(steps), calls)
 			})

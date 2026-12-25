@@ -455,7 +455,7 @@ For full flags and examples, see `timber --help` and `timber <command> --help`.
 | `hooks commit-msg` | Add a Gerrit-compatible `Change-Id` to a commit message (`timber review commit-msg` stays as a hidden alias) |
 | `todo` | Open the repository's `TODO.md` in `$EDITOR` (`@<repo>` selects a registered repository, `--worktree` opens the worktree list, `--both` opens both lists) |
 | `todo prune` | Remove completed TODO items; items with open children stay and are reported (`--worktree`, `--both`, `-n`/`--dry-run`) |
-| `quotas` | Show AI subscription usage, soonest waste first (`--tui` refreshes every 5 minutes, keys 1/5/0 choose 1/5/10, `--json` prints the report, `--rolling` includes OpenCode Go's 5-hour window) |
+| `quotas` | Show AI subscription usage, soonest waste first (`--tui` refreshes every 5 minutes, keys 1/5/0 choose 1/5/10, `--warm` starts unused 5-hour windows in `--tui`, `--json` prints the report, `--rolling` includes OpenCode Go's 5-hour window) |
 | `generate zsh` | Generate the `t` wrapper, completion, and autoload helper |
 
 ### Work across repositories
