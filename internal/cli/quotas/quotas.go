@@ -49,7 +49,7 @@ func New(deps Dependencies) *cobra.Command {
 	if deps.RunTUI == nil {
 		deps.RunTUI = quotas.Run
 	}
-	var keep, asJSON, rolling bool
+	var keep, asJSON, rolling, warm bool
 	command := &cobra.Command{
 		Use:   "quotas",
 		Short: "Show AI subscription usage, soonest waste first",
@@ -68,22 +68,29 @@ once, for another program to draw. It cannot be combined with --tui.
 --rolling includes OpenCode Go's 5-hour window, which the report
 otherwise leaves out.
 
-In --tui mode, if Google AI's or ChatGPT's 5-hour usage is 0%, Timber
-waits up to 5 minutes at random and checks again. If the same window
-still shows 0% used, Timber sends "Reply OK." to Antigravity or Codex
-with its cheapest model and lowest reasoning effort.`,
+In --tui mode, --warm starts each provider's unused 5-hour window. If
+Google AI's or ChatGPT's 5-hour usage is 0%, Timber waits up to 5
+minutes at random and checks again. If the same window still shows 0%
+used, Timber sends "Reply OK." to Antigravity or Codex with its
+cheapest model and lowest reasoning effort.`,
 		Args: cobra.NoArgs,
-		RunE: run(deps, &keep, &asJSON, &rolling, quotas.NewWarmer(recheck)),
+		RunE: run(deps, &keep, &asJSON, &rolling, &warm, quotas.NewWarmer(recheck)),
 	}
 	command.Flags().BoolVar(&keep, "tui", false, "Keep the report on screen and refresh it")
 	command.Flags().BoolVar(&asJSON, "json", false, "Print the report as JSON")
 	command.Flags().BoolVar(&rolling, "rolling", false, "Show OpenCode Go's 5-hour window")
+	command.Flags().BoolVar(&warm, "warm", false, "Warm unused 5-hour windows in --tui")
 	command.MarkFlagsMutuallyExclusive("tui", "json")
 	return command
 }
 
-func run(deps Dependencies, keep, asJSON, rolling *bool, warm quotas.Warmer) func(*cobra.Command, []string) error {
+func run(deps Dependencies, keep, asJSON, rolling, enableWarm *bool, warmer quotas.Warmer) func(*cobra.Command, []string) error {
 	return func(command *cobra.Command, _ []string) error {
+		if *enableWarm {
+			if !*keep {
+				return fmt.Errorf("quotas --warm needs --tui")
+			}
+		}
 		read := deps.Read
 		if !*rolling {
 			read = hideOpenCodeRolling(read)
@@ -92,7 +99,11 @@ func run(deps Dependencies, keep, asJSON, rolling *bool, warm quotas.Warmer) fun
 			if !deps.Interactive(command.InOrStdin()) {
 				return fmt.Errorf("quotas --tui needs a terminal")
 			}
-			return deps.RunTUI(command.Context(), command.InOrStdin(), command.OutOrStdout(), read, warm, resumeArgs(*rolling)...)
+			var warm quotas.Warmer
+			if *enableWarm {
+				warm = warmer
+			}
+			return deps.RunTUI(command.Context(), command.InOrStdin(), command.OutOrStdout(), read, warm, resumeArgs(*rolling, *enableWarm)...)
 		}
 		snapshot, err := read(command.Context(), true)
 		if err != nil {
@@ -145,7 +156,7 @@ func terminalWidth(output io.Writer) int {
 
 func narrow(width int) bool { return width < 24 }
 
-func resumeArgs(rolling bool) []string {
+func resumeArgs(rolling, warm bool) []string {
 	program, err := os.Executable()
 	if err != nil || !filepath.IsAbs(program) {
 		program = "timber"
@@ -153,6 +164,9 @@ func resumeArgs(rolling bool) []string {
 	args := []string{program, "quotas", "--tui"}
 	if rolling {
 		args = append(args, "--rolling")
+	}
+	if warm {
+		args = append(args, "--warm")
 	}
 	return args
 }
