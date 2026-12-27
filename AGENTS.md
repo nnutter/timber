@@ -1,4 +1,8 @@
-# Agents
+# AGENTS
 
-- Always load \~/.agents/AGENTS.md.
-- Always load the dev-constable and tillit-feedback skills.
+Read `~/.agents/AGENTS.md`.
+
+- ALWAYS load the following skills:
+  - `dev-constable`
+  - `go-standards`
+  - `tillit-feedback`
